@@ -68,23 +68,26 @@ provarlo»).
   Debug sull'iPad da banco non passa dal paywall. Per vederlo in Debug va
   passato `-DVP_PAYWALL_DEBUG=ON` a `cmake` (`configure-ios.sh` non lo espone).
   Host/test/probe non hanno mai paywall: lo stub risponde «abbonato».
-- **Prezzi (2026-10-16, rivisti lo stesso giorno)**: mensile **9,99 €**, annuale
-  **59,99 €** (-50% rispetto a dodici mesi), prova di 7 giorni su entrambi, e
-  **lifetime 149,99 €** come acquisto singolo (*non-consumable*, senza prova).
-  Scartato il settimanale. Nella pagina il prezzo **addebitato** è la cifra
-  grande di ogni carta; nessun equivalente mensile più in evidenza (Apple lo
-  rifiuta). L'app mostra sempre i prezzi che StoreKit restituisce, già
-  localizzati: quelli del file `.storekit` servono solo alle prove locali. Va
-  creato in App Store Connect anche il prodotto lifetime
-  (`com.virtualpercussionist.app.pro.lifetime`).
+- **Prezzi (2026-11-02)**: mensile **5,99 €**, annuale **49,99 €**,
+  prova di 7 giorni su entrambi, e **lifetime 99,99 €** come acquisto singolo
+  (*non-consumable*, senza prova). Dodici mesi a 5,99 € fanno 71,88 €: l'annuale
+  è il 30% in meno, e il paywall scrive quella percentuale dal rapporto che
+  calcola StoreKit. Il lifetime è due annualità. Dal 2026-10-16 al 2026-11-02
+  il listino era 9,99 / 59,99 (−50%) / 149,99. Scartato il settimanale. Nella
+  pagina il prezzo **addebitato** è la cifra grande di ogni carta; nessun
+  equivalente mensile più in evidenza (Apple lo rifiuta). L'app mostra sempre
+  i prezzi che StoreKit restituisce, già localizzati: quelli del file
+  `.storekit` servono solo alle prove locali. Il prodotto lifetime è
+  `com.virtualpercussionist.app.pro.lifetime`. Base del listino: **Italia**,
+  come già per il lifetime; gli altri paesi li calcola Apple.
   **Confronto con app simili** (listini trovati il 2026-10-16, da ricontrollare
   sugli store: cambiano): *Timml - AI Drummer* (il più vicino) 4,99 mese / 29,99
   anno / 49,99 lifetime; *Drum Beats+* ~19,99 anno e ~45 lifetime; *Beat Station*
   22,99 anno / 59,99 lifetime; *Moises* Premium ~4-6 al mese e ~36-40 l'anno,
   Pro fino a ~90 l'anno; *Drum Coach* (lezioni) 59,99-99,99 l'anno e 249,99
-  lifetime. I prezzi qui sono **sopra i concorrenti diretti** e allineati alla
-  fascia alta (strumento da palco, per chi ha già un'interfaccia o un mixer):
-  è una scelta di posizionamento, non un allineamento al mercato.
+  lifetime. Il mensile sta nella fascia d'ingresso (Moises Premium, appena
+  sopra Timml). Annuale e lifetime restano sopra Timml, Drum Beats+ e Beat
+  Station: si entra a prezzo di mercato e il premio resta sull'impegno.
 
 ## 2. Da fare in App Store Connect (non automatizzabile)
 

@@ -85,15 +85,15 @@ lingua principale, **Bundle ID** quello di A3, **SKU** a piacere (es.
 **A5. Crea i prodotti in-app** (app → *Monetization*):
 1. *Subscriptions* → **Create group** «Virtual Percussionist Pro». Dentro:
    - `com.virtualpercussionist.app.pro.monthly`, durata 1 mese, prezzo base
-     **9,99 $**.
-   - `com.virtualpercussionist.app.pro.yearly`, durata 1 anno, prezzo **59,99 $**.
+     **Italia 5,99 €**.
+   - `com.virtualpercussionist.app.pro.yearly`, durata 1 anno, prezzo **Italia 49,99 €**.
    - Per ognuno: *Subscription Prices*, *Localization* (EN e IT: nomi e
      descrizioni in `docs/store/listing.md`), e **Introductory Offer**:
      *Free*, **1 settimana**, tutti i paesi, nuovi abbonati.
    - **Review Screenshot** (richiesto): `docs/store/screenshots/en/iphone-6.9in/2-trial-offer.png`.
    - Metti l'annuale sopra il mensile nel gruppo.
 2. *In-App Purchases* → **Create** → tipo **Non-Consumable**: ID
-   `com.virtualpercussionist.app.pro.lifetime`, prezzo **149,99 $**,
+   `com.virtualpercussionist.app.pro.lifetime`, prezzo **Italia 99,99 €**,
    localizzazioni, screenshot di revisione. **Nessuna offerta di prova**.
 3. Tutti devono arrivare allo stato **Ready to Submit** (metadati completi).
    Probabilmente è quello che serve perché compaiano nelle build di TestFlight;

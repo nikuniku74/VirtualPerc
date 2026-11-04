@@ -35,7 +35,7 @@ inline constexpr const char* kLifetimeId = "com.virtualpercussionist.app.pro.lif
 struct Plan
 {
     std::string id;             // App Store product id
-    std::string price;          // "49,99 €", already localised by StoreKit
+    std::string price;          // "5,99 €", already localised by StoreKit
     bool yearly = false;
     bool lifetime = false;
     int savePercent = 0;        // yearly only, against twelve monthly payments

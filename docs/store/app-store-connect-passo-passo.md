@@ -45,9 +45,10 @@ Nel menu a sinistra cerca **Monetization** (Monetizzazione): dentro ci sono
 | Subscription Duration | **1 Month** | **1 Year** |
 
 4. In **ciascuno** apri la pagina e compila, dall'alto:
-   - **Subscription Prices** → **+** → scegli come paese base **United States**,
-     prezzo **9,99 USD** (mensile) o **59,99 USD** (annuale). Apple calcola gli
-     altri paesi: lascia fare.
+   - **Subscription Prices** → **+** → scegli come paese base **Italy**,
+     prezzo **5,99 EUR** (mensile) o **49,99 EUR** (annuale). Apple calcola gli
+     altri paesi: lascia fare. Listino dal 2026-11-02; fino ad allora era
+     9,99 / 59,99.
    - Sempre lì, **+** accanto a «Subscription Prices» → **Create Introductory
      Offer** (offerta introduttiva): paesi = **tutti**, tipo = **Free**
      (gratuito), durata = **1 week** (1 settimana). Nessuna data di fine.
@@ -70,7 +71,8 @@ Nel menu a sinistra cerca **Monetization** (Monetizzazione): dentro ci sono
 2. *Type*: **Non-Consumable**.
 3. *Reference Name*: `Pro Lifetime`. *Product ID*:
    `com.virtualpercussionist.app.pro.lifetime`.
-4. **Price Schedule** → prezzo base **United States 149,99 USD**.
+4. **Price Schedule** → prezzo base **Italy 99,99 EUR**. Dal 2026-10-16 era
+   149,99 €.
 5. **Availability**: tutti i paesi.
 6. **App Store Localization**: English `Pro Lifetime` / `Full access, one payment`;
    Italiano `Pro Lifetime` / `Accesso completo, un solo pagamento`.

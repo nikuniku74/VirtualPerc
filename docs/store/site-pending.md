@@ -25,10 +25,11 @@ Le prove DNS, il controllo dei nove URL pubblici e la cattura del sito sono in
 `build-host/vp-release-20261026/`: `site-public-https-check.json` e
 `site-public-https.png`. Il browser apre il sito senza avvisi di sicurezza.
 
-Il collegamento App Store `id6823639065` restituisce HTTP404 e la pagina Apple
-conferma che non è disponibile. Su scelta dell'utente, tutte le pagine pubblicate
-mostrano **In arrivo / Coming soon**, senza collegamenti di download attivi.
-Ripristinare il collegamento soltanto dopo aver verificato la scheda pubblicata.
+Il 2/11/2026, su richiesta, tutte le pagine tornano al badge App Store
+`https://apps.apple.com/app/id6823639065` (header, home, footer). Quel giorno
+la scheda pubblica rispondeva ancora 404 e in App Store Connect iOS 1.0 era
+«In attesa di rilascio da parte dello sviluppatore»: il collegamento è quello
+dell'app, e la pagina Apple compare quando il rilascio viene confermato.
 
 ## Storico del 2026-10-16 (superato dall'aggiornamento sopra)
 
