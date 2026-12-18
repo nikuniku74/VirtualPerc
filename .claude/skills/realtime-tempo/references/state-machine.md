@@ -2,6 +2,16 @@
 
 Moved verbatim from SKILL.md section 6 on 2026-10-07. Chronological log: newest entries are often at the top of a section, older ones further down; grep for the symbol you are touching. When you change a decision, update the entry that justified it.
 
+## Replacement grid before the first interval fit (TODO172)
+
+A valid replacement grid can have zero fitCoverage. For an automatic player
+load, fall through to ordinary proof in that case. The resync shortcut could
+latch double time for a whole recording (1.82% to 91.95% correct after the fix).
+On silent first entry only, a same-level comb can confirm a tempo far from
+the follower's provisional glide. Octave-equivalent agreement is insufficient
+for that snap. Track first signal separately from first correct BPM. The demo
+signal moved from 4.26 to 6.42 s even though the early estimate was correct.
+
 ## Output must not grant a bad entry the established-part grace (TODO164)
 
 The drift guard's3s grace is for an established part. A first judged-red entry

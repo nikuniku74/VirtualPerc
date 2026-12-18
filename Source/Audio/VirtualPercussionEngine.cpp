@@ -1593,7 +1593,9 @@ void VirtualPercussionEngine::updateDriftGuard (const BeatTracker::Output& tr, i
             // Waiting again does not revive a rejected output entry.
             outSec = inSec = 0.0;
         }
-        else if (red)
+        // A projected pulse may sustain a playing part, never open a new
+        // entry or release a guard that was already holding it silent.
+        else if (red && (held || badEntry || ! tr.projectedPulse || tr.state != TrackingState::following))
         {
             outSec += blockSec;
             inSec = 0.0;
@@ -2373,6 +2375,7 @@ void VirtualPercussionEngine::processBlock (const float* const* inputs, int numI
     lastShortFitBpm.store (tr.shortFitBpm, std::memory_order_relaxed);
     lastLongFitBpm.store (tr.longFitBpm, std::memory_order_relaxed);
     lastShortFitResidual.store (tr.shortFitResidual, std::memory_order_relaxed);
+    lastProjectedPulse.store (tr.projectedPulse, std::memory_order_relaxed);
     lastTempoTransitionState.store (static_cast<int> (tr.tempoTransitionState),
                                     std::memory_order_relaxed);
     lastTempoTransitionReason.store (static_cast<int> (tr.tempoTransitionReason),
@@ -2527,6 +2530,7 @@ EngineSnapshot VirtualPercussionEngine::snapshot() const noexcept
     s.shortFitBpm = lastShortFitBpm.load (std::memory_order_relaxed);
     s.longFitBpm = lastLongFitBpm.load (std::memory_order_relaxed);
     s.shortFitResidual = lastShortFitResidual.load (std::memory_order_relaxed);
+    s.projectedPulse = lastProjectedPulse.load (std::memory_order_relaxed);
     s.tempoTransitionState = static_cast<TempoTransitionState> (
         lastTempoTransitionState.load (std::memory_order_relaxed));
     s.tempoTransitionReason = static_cast<TempoTransitionReason> (

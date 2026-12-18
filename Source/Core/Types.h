@@ -406,6 +406,7 @@ struct EngineSnapshot
     float shortFitBpm          = 0.0f;
     float longFitBpm           = 0.0f;
     float shortFitResidual     = 1.0f;
+    bool projectedPulse        = false;
     /** Display-only causal evidence behind the direct-feed FISSO release. */
     float fastTempoDeviation    = 0.0f;
     float fastIntervalDeviation = 0.0f;
@@ -647,6 +648,8 @@ inline TempoTrust tempoTrust (const EngineSnapshot& s, bool steady, bool silent)
         return TempoTrust::sure;
     if (! followBarJudged (s.followBar) && ! (s.followBar == FollowBar::paused && ! silent))
         return TempoTrust::none;
+    if (s.projectedPulse && ! s.driftGuarded && s.state == TrackingState::following)
+        return TempoTrust::check;
     if (tempoOut (s.state, s.shortFitResidual))
         return TempoTrust::out;
     if (s.state != TrackingState::following)

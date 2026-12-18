@@ -237,6 +237,8 @@ public:
                         bool dropQueued = false) noexcept
     {
         const bool changed = ! seenEpoch || epoch != lastInputEpoch;
+        if (changed)
+            stablePulse = {};
         if (changed && dropQueued)
         {
             glideRebuiltGrid = false;
@@ -422,6 +424,7 @@ public:
         float         shortFitBpm = 0.0f;
         float         longFitBpm = 0.0f;
         float         shortFitResidual = 1.0f;
+        bool          projectedPulse = false;
         TempoTransitionState tempoTransitionState = TempoTransitionState::stable;
         TempoTransitionReason tempoTransitionReason = TempoTransitionReason::none;
         float         tempoTransitionBpm = 0.0f;
@@ -605,6 +608,7 @@ private:
         see TempoFollower::setFixedDirectFeed. */
     uint32_t fixedGridSerial = 0;
     int fixedGridSamples = 0;
+    StablePulse stablePulse;
     /** Diagnostics for the STOP/START log: the last silent placement. */
     float lastSilentSnapBeats = 0.0f;
     uint32_t silentSnapCount = 0;

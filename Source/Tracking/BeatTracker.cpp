@@ -310,6 +310,7 @@ void BeatTracker::reset() noexcept
     lastInputEpoch = 0;
     waitForQuantize = false;
     heardMusic = false;
+    stablePulse = {};
     lineLockSamples = 0;
     hadPlayed = false;
     halfLevel = {};
@@ -411,6 +412,7 @@ void BeatTracker::start() noexcept
 void BeatTracker::stop() noexcept
 {
     armed = false;
+    stablePulse = {};
     lineLockSamples = 0;
     waitForQuantize = false;
     tapHold = false;
@@ -1498,7 +1500,7 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     }
     // Where the song's pulse is *now*, rather than where it was when the worker
     // last looked at it.
-    const float songPhase = wrap01 (hyp.beatPhase + leadBeats);
+    float songPhase = wrap01 (hyp.beatPhase + leadBeats);
 
     // TAP is the same button in both modes and means the same thing in both:
     // the listener knows the tempo better than the analysis does. It used to be
@@ -1555,6 +1557,12 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     follower.setFixedDirectFeed (
         fixedNow && fixedGridSamples > static_cast<int> (sampleRate * 8.0)
         && ! tempoOwned && tempoFollow && ! harmonicSourceActive && periodic && ! tapHold);
+    out.projectedPulse = stablePulse.project (hyp,
+        armed && sounding && periodic && ! speakerFollow && ! harmonicSourceActive
+        && ! tempoOwned && ! tapHold && ! needsResync && ! waitForQuantize
+        && currentState == TrackingState::following && loudEnough
+        && ! follower.tempoTransitionActive(),
+        follower.beatPhase(), numSamples / sampleRate, songPhase);
     follower.setBeatGapHold (! tempoOwned && haveHyp && hyp.valid && hyp.beatGap);
     if (tempoOwned || ! tempoFollow || ! haveHyp || ! hyp.valid)
         follower.cancelPhaseRecovery();
@@ -1876,7 +1884,11 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
         follower.setTargetTempo (nnBpm, std::max (nnConf, 0.75f));
         heldBpm = nnBpm;
         // A fresh grid must still clear the source's pending pulse-level check.
-        if (! newFileEntryPending || ! holdEntryForLevel (0))
+        // A replacement grid can be valid before it has measured any intervals.
+        // Let normal entry evaluate it instead of latching a provisional octave.
+        const bool unmeasured = ! speakerFollow && octaveAuto && ! startImmediately && ! tempoOwned
+                                && ! harmonicSourceActive && hyp.fitCoverage <= 0.0f;
+        if (! newFileEntryPending || (! unmeasured && ! holdEntryForLevel (0)))
         {
             currentState = TrackingState::following;
             lockedOnce = true;
@@ -2168,6 +2180,16 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     const TrackingState prevState = currentState;
     updateState (smoothedConf, hadBeat, loudEnough, periodic, numSamples);
 
+    // During proof the silent follower can still be gliding from a rejected
+    // estimate. Adopt the agreed level immediately, only on the first entry.
+    // Agreement at half/double time is deliberately insufficient here.
+    if (newFileEntryPending && ! speakerFollow && ! hadPlayed && ! sounding && octaveAuto
+        && periodic && ! entryConfExempt && entryTempoAgrees && hyp.combBpm > 0.0f
+        && std::abs (nnBpm / hyp.combBpm - 1.0f) < kEntryCombAgree
+        && currentState == TrackingState::following && prevState == TrackingState::listening
+        && std::abs (follower.currentTempo() / nnBpm - 1.0f) > kEntryCombAgree)
+        follower.forceTempo (nnBpm);
+
     if (speakerFollow && ! armed && ! lockedOnce && ! tapEstablished && ! heardMusic && ! loudEnough
         && currentState == TrackingState::locking)
     {
@@ -2353,8 +2375,9 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     // at 120 -> 126. Keep its proof only while recent beats support the grid.
     // Room reflections can sustain a stale pulse, so keep the mic conservative.
     const bool keepProof = ! speakerFollow && tracking && sounding && lineLockSamples > proofSamples
-                        && loudEnough && samplesSinceBeat < 2.0 * beatSeconds * sampleRate
-                        && smoothedConf >= kEntryConfSettled && ! tempoOut (currentState, hyp.shortFitResidual);
+                        && (out.projectedPulse
+                            || (loudEnough && samplesSinceBeat < 2.0 * beatSeconds * sampleRate
+                                && smoothedConf >= kEntryConfSettled && ! tempoOut (currentState, hyp.shortFitResidual)));
     if (tracking && entryTempoAgrees && smoothedConf > kLineLockConf)
         lineLockSamples = std::min (lineLockSamples + numSamples,
                                     static_cast<int> (sampleRate * 60.0));

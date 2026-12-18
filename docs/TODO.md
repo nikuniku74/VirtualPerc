@@ -7133,6 +7133,79 @@ manteneva il consenso anche in stanza, con errori fino a 221 ms. Resta ascolto
 su iPad, con brani live e mandata della band. Verificare anche pause, cambi
 di brano, ottava e posizione dell'uno prima di giudicare la resa dal vivo.
 
+### 171. BRANO e MIXER, mantenere la fase quando gli attacchi diventano incerti 🟡 (2026-12-18)
+
+Su una sorgente diretta già in esecuzione, dopo otto quarti di griglia
+regolare, `StablePulse` proietta la fase del clock al tempo confermato
+quando peggiora la stima breve. Richiede un riscontro di periodicità dal
+comb, anche su suddivisioni compatibili. Cede alla stima ordinaria davanti
+a evidenze di variazione, cambio griglia o perdita della sorgente e comunque
+entro 32 quarti. Durante la proiezione la fiducia indica verifica. La regola
+non apre un ingresso e non sblocca una protezione già intervenuta.
+
+Scartate la sola continuità temporale senza verifica del movimento
+(120→126 BPM, p90 MIXER da 28,5 a 31,3 ms) e la richiesta di attacchi
+recenti senza supporto alternativo (restano entrambi i silenzi). Con i
+controlli finali, 50 coppie VPTrack rispetto a 170 hanno tracce di clock e
+uscita identiche. Sono 42 prove a 48 kHz, demo inclusa, e 8 a 44,1 kHz.
+
+**Everytime, iPhone 15.** Stesso file fornito, da 44,1 a 48 kHz, START a
+0,5 s dopo PLAY. Due esecuzioni diagnostiche silenziose con ONNX, 189,21 s
+e 37.842 blocchi ciascuna. Riferimento automatico Beat This! su 377 quarti.
+
+| Misura | Prima | Dopo |
+|---|---:|---:|
+| Primo segnale | 15,01 s | 15,01 s |
+| Silenzi sopra 100 ms dopo l'ingresso | 2 (13,40 s) | 0 |
+| Battiti con consenso attivo senza guardia né sospensione | 321 | 347 |
+| Attivi entro ±4% di velocità locale dalla fase continua | 305 | 339 |
+| Anticipo mediano sui battiti attivi a velocità corretta dopo 20 s | 23,45 ms | 19,81 ms |
+| Scarto assoluto p90 sui 321 comuni | 48,68 ms | 39,87 ms |
+| P90 sui 321 comuni tolto l'anticipo mediano | 32,17 ms | 23,80 ms |
+| Oltre 25 ms sui 321 comuni tolto l'anticipo mediano | 49 | 28 |
+| BPM pubblicato entro ±4% secondo truth.py (336 quarti, inclusi i muti) | 334 | 333 |
+
+I vuoti a 102,87–110,11 e 146,85–153,01 s scompaiono. Dei 26 battiti
+recuperati, 25 sono entro il 4% di velocità locale e 5 superano 25 ms di
+scarto compensato. Nessun battito prima attivo e corretto perso con la
+misura dalla fase. Lo scarto mediano compensato sui comuni resta simile
+(10,58→10,59 ms). Il terzo movimento coincide ancora con 84 degli 85 uni
+del riferimento dopo 20 s. Resta ascolto, verifica iPad con band senza
+click e confronto su registrazioni ulteriori. Il banco storico non è
+disponibile. Le due misure non certificano la latenza acustica.
+
+### 172. Primo BPM automatico dopo il caricamento 🟡 (2026-12-18)
+
+Una griglia valida con copertura zero poteva fissare l'ottava alla
+risincronizzazione prima della misura degli intervalli. In BRANO automatico
+ora passa dalla verifica ordinaria. Al primo passaggio silenzioso da ascolto
+a inseguimento, se rete e pettine concordano allo stesso livello, il clock
+può abbandonare subito una stima distante. Nessun parametro per titolo.
+
+Mac Release, VPTrack ONNX, avvio a 0,5 s, 48 kHz, confronto 171 → 172.
+Aggancio dal principio del file per 3 s consecutivi entro ±4% del riferimento
+Beat This! locale (mediana di massimo quattro intervalli). Attivi corretti
+dopo 20 s sul totale dei quarti, esclusi dal numeratore guardia e sospensione.
+
+| BRANO | Aggancio (s) | Primo segnale (s) | Attivi corretti |
+|---|---:|---:|---:|
+| 1000 Giorni | assente → 12,96 | 15,88 → 13,75 | 6 → 348 su 385 |
+| Una canzone per te | 27,56 → 26,17 | 6,09 → 20,15 | 191 → 192 su 247 |
+| Vivere | 1,53 | 17,12 | 272 su 350 |
+| Everytime | 10,19 | 15,01 | 333 su 336 |
+
+1000 Giorni passa da 1,82% a 91,95% su truth.py, con due pause residue.
+Una canzone per te entra ancora fuori tempo e l'uno scende da 79% a 73%.
+Vivere ha un riferimento iniziale incerto e lunghe pause. Everytime resta
+spostato di due quarti. In MIXER a −12 dB le quattro tracce di diagnosi
+sono invariate, incluso il doppio tempo su Vivere. La verifica più restrittiva
+basata sul giudizio di fase ritardava l'ingresso senza migliorare l'aggancio.
+
+50 controlli, nessuna nuova pausa. Variazioni di ingresso entro 12 ms sui
+sintetici, ma demo BRANO da 4,26 a 6,42 s. Build iOS Release senza firma,
+otto gruppi di test mirati sul Mac. Restano prova su dispositivo, ascolto
+e misura con la band. Il risultato iPhone del punto 171 precede questa modifica.
+
 ## Standby
 
 Lavoro **non bloccante** se usi solo **PATTERN** (motore sintetico / `GrooveEngine`, switch LOOP spento). Il codice del ciclo Codex (tempo rapido, suddivisione congas, canceller, epoch/make-up, 156 BPM, test) è già nel tree; qui resta la **chiusura formale** e l'integrazione **loop registrati** (altro documento).

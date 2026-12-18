@@ -427,6 +427,7 @@ private:
     std::atomic<float> lastShortFitBpm { 0.0f };
     std::atomic<float> lastLongFitBpm { 0.0f };
     std::atomic<float> lastShortFitResidual { 1.0f };
+    std::atomic<bool> lastProjectedPulse { false };
     std::atomic<int>   lastTempoTransitionState { 0 };
     std::atomic<int>   lastTempoTransitionReason { 0 };
     std::atomic<float> lastTempoTransitionBpm { 0.0f };

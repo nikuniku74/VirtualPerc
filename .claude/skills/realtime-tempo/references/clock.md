@@ -4,6 +4,19 @@ Moved verbatim from SKILL.md section 4 on 2026-10-07. Chronological log: newest 
 
 ## 4. The clock (`TempoFollower`)
 
+**Bounded projection on a stable direct feed (TODO171, 2026-12-18).**
+`StablePulse` in PhaseTrust.h projects the last clean clock phase during
+a poor short fit after eight clean quarters of fixed-regime playback.
+Comb support is required and motion evidence hands control back immediately.
+Maximum 32 quarters. Do not extend it to the room, first entry or a guard
+already holding a part silent. A projection without the motion veto worsened
+120→126 MIXER p90 from 28.5 to 31.3 ms. Final 50 controls unchanged.
+Everytime on iPhone 15, silent real-time diagnostic, 48 kHz, PLAY then
+START at 0.5 s, output gaps 13.40→0 s. Median-centred clock p90 on 321
+common enabled beats 32.17→23.80 ms. Published BPM within 4% loses one
+beat while active local rates from unwrapped phase gain 34. Downbeat
+disagreement persists. See TODO171 for definitions and device limits.
+
 **Confirmed recovery follow-up (2026-09-09).** The correction budget now uses
 max(0.25 beat, excess / 0.20), not a half-beat minimum. Confirmation, trust,
 octave protection and the 20% rail are unchanged. `probe_recovery` passes 84/84;

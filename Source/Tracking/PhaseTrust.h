@@ -86,6 +86,77 @@ inline bool directTempoMotionHint (TempoRegime regime,
     return strainedDirectTempoMotionHint (fastEvidence, motionImprovement, shortResidual);
 }
 
+/** A direct feed can keep a steady pulse when a weak passage moves the
+    fitted phase. Project from the last clean clock position, never from a
+    single attack. A new grid, sustained loss or a moving tempo must re-earn it. */
+struct StablePulse
+{
+    // Measure the clean grid in elapsed quarters. The decoder counts fewer
+    // attacks in sparse passages even when its tempo and phase still agree.
+    static constexpr int requiredBeats = 8;
+    static constexpr int maxBeats = 32;
+    double cleanBeats = 0.0;
+    uint32_t grid = 0;
+    double elapsed = 0.0;
+    double previousBlock = 0.0;
+    float bpm = 0.0f;
+    float phase = 0.0f;
+
+    bool project (const BeatHypothesis& h, bool eligible, float clockPhase,
+                  double seconds, float& target) noexcept
+    {
+        if (grid != h.gridSerial)
+            *this = {};
+        if (! eligible || h.regime != TempoRegime::fixed
+            || h.transitionState == TempoTransitionState::rapid || h.transitionRefitBeats > 0
+            || h.ioiLead || h.motionFitEvidence > 0 || h.fastTempoEvidence >= kStrainedMotionVotes
+            || !(h.fitCoverage >= 0.5f && h.bpm >= 50.0f && h.bpm <= 220.0f)
+            || !(h.shortFitResidual >= 0.0f && h.shortFitResidual < 1.0f))
+        {
+            *this = {};
+            return false;
+        }
+        if (h.shortFitResidual <= kTempoMotionResidual)
+        {
+            if (elapsed > 0.0 || std::abs (h.bpm - bpm) > kTempoMotionDeviation * bpm)
+                cleanBeats = 0;
+            cleanBeats = std::min<double> (requiredBeats, cleanBeats + seconds * h.bpm / 60.0);
+            grid = h.gridSerial;
+            bpm = h.bpm;
+            phase = clockPhase;
+            elapsed = 0.0;
+            previousBlock = seconds;
+            return false;
+        }
+        // clockPhase refers to the start of the callback. Its length can
+        // change at a hop boundary, so advance by the preceding block.
+        elapsed += previousBlock;
+        previousBlock = seconds;
+        if (cleanBeats < requiredBeats || std::abs (h.bpm - bpm) > kTempoMotionDeviation * bpm
+            || elapsed * bpm >= maxBeats * 60.0)
+        {
+            *this = {};
+            return false;
+        }
+        // When phase becomes unreliable the comb must still support the pulse or
+        // a binary/ternary subdivision. Never promote that subdivision to BPM.
+        const float ratio = h.combBpm / bpm;
+        const auto supports = [ratio] (float level)
+        {
+            return std::abs (ratio / level - 1.0f) <= kTempoMotionDeviation;
+        };
+        if (! (supports (1.0f) || supports (0.5f) || supports (2.0f)
+               || supports (2.0f / 3.0f) || supports (4.0f / 3.0f)))
+        {
+            *this = {};
+            return false;
+        }
+        const double position = phase + elapsed * bpm / 60.0;
+        target = static_cast<float> (position - std::floor (position));
+        return true;
+    }
+};
+
 /** However bad the evidence gets, the clock still has to be able to follow a
     band. Two and a fifth seconds is four bars at 110 BPM. */
 constexpr float kGridTauMax = 2.20f;

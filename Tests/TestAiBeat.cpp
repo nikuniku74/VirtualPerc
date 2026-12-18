@@ -10486,6 +10486,35 @@ struct BeatDecoderTimingProbe
 
 struct EngineAudioProbe
 {
+    static bool projectedGuard (double sr, int block)
+    {
+        VirtualPercussionEngine e;
+        e.sampleRate = sr;
+        e.cfg.driftGuard.store (true);
+        e.cfg.tempoFollow.store (true);
+        BeatTracker::Output tr;
+        tr.state = TrackingState::following;
+        tr.followBar = FollowBar::following;
+        tr.percussionShouldPlay = true;
+        tr.projectedPulse = true;
+        tr.shortFitResidual = 0.08f;
+        tr.clock.wrappedBar = true;
+        e.lastAudible.store (true);
+        for (int i = 0; i < sr * (kGuardEnterSec + 1); i += block)
+            e.updateDriftGuard (tr, block);
+        if (e.driftGuarded || e.controlGuarded)
+            return false;
+        tr.projectedPulse = false;
+        for (int i = 0; i < sr * (kGuardEnterSec + 1); i += block)
+            e.updateDriftGuard (tr, block);
+        if (! e.driftGuarded || ! e.controlGuarded)
+            return false;
+        tr.projectedPulse = true;
+        for (int i = 0; i < sr * (kGuardLeaveSec + 1); i += block)
+            e.updateDriftGuard (tr, block);
+        return e.driftGuarded && e.controlGuarded;
+    }
+
     static bool entryGuard (double sr, int block)
     {
         VirtualPercussionEngine e;
@@ -10750,6 +10779,35 @@ struct BeatTrackerTimingProbe
         t.stop();
         t.start();
         return ! feed (0.98f, 120.0f, 0.01f) && t.lineLockSamples <= block;
+    }
+
+    static bool replacementGridNeedsIntervals()
+    {
+        for (const float coverage : { 0.0f, 0.9f })
+        {
+            BeatTracker t;
+            t.sampleRate = 48000.0;
+            t.follower.prepare (t.sampleRate);
+            t.harmonicTempo.prepare (t.sampleRate);
+            t.reset();
+            t.setSourceAudible (true);
+            t.setInputEpoch (0);
+            t.start();
+            t.setInputEpoch (1, false, true);
+            BeatHypothesis h;
+            h.valid = true;
+            h.bpm = h.combBpm = 110.0f;
+            h.periodSec = 60.0f / h.bpm;
+            h.confidence = 0.85f;
+            h.gridSerial = h.beatSerial = 1;
+            h.fitCoverage = coverage;
+            t.neural.slot.publish (h);
+            t.inputPeakEnv = 0.1f;
+            t.process (nullptr, 256);
+            if (t.needsResync || t.lockedOnce != (coverage > 0.0f))
+                return false;
+        }
+        return true;
     }
 
     static bool replacementGridMustEarnEntry()
@@ -11512,6 +11570,45 @@ void vpRunDeclareBarHereClockTest (int& passed, int& failed)
 
 void vpRunStateTimingTest (int& passed, int& failed)
 {
+    // Alternate block lengths to catch a projection that advances by the
+    // upcoming block rather than the one the clock just rendered.
+    {
+        vp::BeatHypothesis h;
+        h.regime = vp::TempoRegime::fixed;
+        h.gridSerial = 1;
+        h.fitCoverage = 1.0f;
+        h.bpm = h.combBpm = 120.0f;
+        h.shortFitResidual = 0.01f;
+        vp::StablePulse anchor;
+        float target = 0.0f;
+        bool ok = true;
+        for (int i = 0; i < 401; ++i)
+            ok &= ! anchor.project (h, true, 0.97f, 0.01, target);
+        h.shortFitResidual = 0.08f;
+        auto p = anchor;
+        ok &= p.project (h, true, 0.0f, 0.02, target) && std::abs (target - 0.99f) < 1e-5f;
+        ok &= p.project (h, true, 0.0f, 0.01, target) && std::abs (target - 0.03f) < 1e-5f;
+        for (int i = 0; i < 1601; ++i)
+            p.project (h, true, 0.0f, 0.01, target);
+        ok &= ! p.project (h, true, 0.0f, 0.01, target);
+        for (int reason = 0; reason < 9; ++reason)
+        {
+            auto changed = h;
+            p = anchor;
+            if (reason == 1) ++changed.gridSerial;
+            if (reason == 2) changed.regime = vp::TempoRegime::live;
+            if (reason == 3) changed.transitionState = vp::TempoTransitionState::rapid;
+            if (reason == 4) changed.motionFitEvidence = 1;
+            if (reason == 5) changed.fastTempoEvidence = 2;
+            if (reason == 6) changed.combBpm = 105.0f;
+            if (reason == 7) changed.bpm = 126.0f;
+            if (reason == 8) changed.ioiLead = true;
+            ok &= ! p.project (changed, reason != 0, 0.0f, 0.01, target)
+                  && ! p.project (h, true, 0.0f, 0.01, target);
+        }
+        std::printf ("state-timing bounded phase projection and motion handback %s\n", ok ? "PASS" : "FAIL");
+        (ok ? passed : failed)++;
+    }
     const bool modelPolicy = vp::BeatTrackerTimingProbe::productionModelFailure();
     std::printf ("state-timing production AI failure blocks auto/stub, preserves TAP/FIXED %s\n",
                  modelPolicy ? "PASS" : "FAIL");
@@ -11521,6 +11618,10 @@ void vpRunStateTimingTest (int& passed, int& failed)
         for (int block : { 64, 256, 1024 })
         {
             const bool entryGuard = vp::EngineAudioProbe::entryGuard (sr, block);
+            const bool projected = vp::EngineAudioProbe::projectedGuard (sr, block);
+            std::printf ("state-timing projected pulse cannot release guard sr=%.0f block=%d %s\n",
+                         sr, block, projected ? "PASS" : "FAIL");
+            (projected ? passed : failed)++;
             std::printf ("state-timing output entry guard sr=%.0f block=%d %s\n",
                          sr, block, entryGuard ? "PASS" : "FAIL");
             (entryGuard ? passed : failed)++;
@@ -11536,6 +11637,10 @@ void vpRunStateTimingTest (int& passed, int& failed)
                      block, ok ? "PASS" : "FAIL");
         (ok ? passed : failed)++;
     }
+    const bool measured = vp::BeatTrackerTimingProbe::replacementGridNeedsIntervals();
+    std::printf ("state-timing automatic replacement fast path needs measured intervals %s\n",
+                 measured ? "PASS" : "FAIL");
+    (measured ? passed : failed)++;
     const bool replacementProof = vp::BeatTrackerTimingProbe::replacementGridMustEarnEntry();
     std::printf ("state-timing replacement grid waits for entry proof, then sounds %s\n",
                  replacementProof ? "PASS" : "FAIL");
