@@ -391,6 +391,12 @@ private:
     double             controlGuardOutSec = 0.0, controlGuardInSec = 0.0;
     float              emittedPeakLast = 0.0f;
     juce::LinearSmoothedValue<float> guardGain { 1.0f }, controlGuardGain { 1.0f };
+    /** Speakers have emitted this nominal entrance. lastAudible is only permission. */
+    bool               outputHasSounded = false;
+    int                guardSource = -1;
+    uint32_t           guardEpoch = 0;
+    double             guardExtraQuarters = 0.0;
+    void clearHeardGuardStretch() noexcept;
     void updateDriftGuard (const BeatTracker::Output&, int numSamples) noexcept;
     void applyDriftGuardGain (int numSamples, bool guarded, bool audible, bool controlAudible) noexcept;
     double             guardOutSec = 0.0;

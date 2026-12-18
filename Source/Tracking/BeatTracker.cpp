@@ -2737,6 +2737,9 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     out.neuralBpm = nnBpm;
     out.analysisFrameIndex = haveHyp ? hyp.frameIndex : 0;
     out.analysisSample = haveHyp ? hyp.analysisSample : 0;
+    out.analysisAgeSamples = -1;
+    if (haveHyp && hyp.valid && ! harmonicSourceActive && hyp.analysisSample > 0)
+        out.analysisAgeSamples = neural.samplesFed() - hyp.analysisSample;
     out.pBeat = haveHyp ? hyp.pBeat : 0.0f;
     out.pDownbeat = haveHyp ? hyp.pDownbeat : 0.0f;
     out.leadMs = lastLeadMs;

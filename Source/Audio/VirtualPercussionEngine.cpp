@@ -183,6 +183,7 @@ void VirtualPercussionEngine::prepare (double sr, int maxBlk, [[maybe_unused]] i
     driftGuarded = controlGuarded = false;
     guardOutSec = guardInSec = 0.0;
     controlGuardOutSec = controlGuardInSec = 0.0;
+    clearHeardGuardStretch();
     emittedPeakLast = 0.0f;
     guardGain.reset (sampleRate, 0.040);
     controlGuardGain.reset (sampleRate, 0.040);
@@ -346,6 +347,7 @@ void VirtualPercussionEngine::reset() noexcept
     driftGuarded = controlGuarded = false;
     guardOutSec = guardInSec = 0.0;
     controlGuardOutSec = controlGuardInSec = 0.0;
+    clearHeardGuardStretch();
     emittedPeakLast = 0.0f;
     guardGain.setCurrentAndTargetValue (1.0f);
     controlGuardGain.setCurrentAndTargetValue (1.0f);
@@ -398,6 +400,7 @@ void VirtualPercussionEngine::stop() noexcept
     driftGuarded = controlGuarded = false;
     guardOutSec = guardInSec = 0.0;
     controlGuardOutSec = controlGuardInSec = 0.0;
+    clearHeardGuardStretch();
     emittedPeakLast = 0.0f;
     percussion.silence();
     hybrid.stop();
@@ -1570,6 +1573,14 @@ void VirtualPercussionEngine::maybeDetectBarReentry (int numSamples, float rawPe
     musicGapArmed = false;
 }
 
+void VirtualPercussionEngine::clearHeardGuardStretch() noexcept
+{
+    outputHasSounded = false;
+    guardSource = -1;
+    guardEpoch = 0;
+    guardExtraQuarters = 0.0;
+}
+
 void VirtualPercussionEngine::updateDriftGuard (const BeatTracker::Output& tr, int numSamples) noexcept
 {
     const double blockSec = static_cast<double> (numSamples) / sampleRate;
@@ -1581,36 +1592,110 @@ void VirtualPercussionEngine::updateDriftGuard (const BeatTracker::Output& tr, i
                           && ! tr.harmonicTempoSource
                           && cfg.tempoOctaveAuto.load (std::memory_order_relaxed)
                           && ! cfg.startImmediately.load (std::memory_order_relaxed);
+    // lastAudible is nominal permission, not a stroke that left the speakers.
+    // A new source or epoch is a new acquisition: the previous entrance does
+    // not authorise it.
+    const int sourceNow = cfg.followSource.load (std::memory_order_relaxed);
+    const auto epochNow = analysisEpoch.load (std::memory_order_relaxed);
+    if (outputHasSounded
+        && (sourceNow != guardSource || epochNow != guardEpoch
+            || inputRestartPending.load (std::memory_order_relaxed)))
+        clearHeardGuardStretch();
+    const bool direct = sourceNow == static_cast<int> (FollowSource::internalPlayer)
+                     || sourceNow == static_cast<int> (FollowSource::kitMic);
+    const bool manual = tr.tempoOwned
+                     || ! cfg.tempoOctaveAuto.load (std::memory_order_relaxed)
+                     || cfg.startImmediately.load (std::memory_order_relaxed);
+    const float bpm = tr.clock.tempoBpm;
+    // Age is how far the publication sits behind audio already fed. A sample
+    // index that keeps moving can still be old.
+    const bool analysisFresh = bpm >= 50.0f && tr.analysisSample > 0
+                            && tr.analysisAgeSamples >= 0
+                            && tr.analysisAgeSamples < static_cast<int64_t> (sampleRate * 60.0 / bpm);
+    const bool longAgrees = ! (tr.longFitBpm >= 40.0f)
+                         || std::abs (tr.longFitBpm - bpm) <= kTempoMotionDeviation * bpm;
+    // Noisy short fit, while the clock, both fits, the network and the comb
+    // still name one fresh pulse. Not a weak fit, a source change, or a
+    // speaker / manual tempo.
+    const bool solid = outputHasSounded && analysisFresh && ! standingDown && ! manual && direct
+                    && ! tr.harmonicTempoSource
+                    && tr.state == TrackingState::following && ! tr.projectedPulse
+                    && ! tr.clock.reanchored
+                    && tr.tempoTransitionState == TempoTransitionState::stable
+                    && tr.fitCoverage >= 0.8f && tr.confidence >= 0.7f && bpm >= 50.0f
+                    && tr.shortFitResidual <= 2.0f * kTrustOutResidual
+                    && std::abs (tr.observedPhaseErrorBeats) <= 1.0f / 16.0f
+                    && std::abs (tr.neuralBpm - bpm) <= kTempoMotionDeviation * bpm
+                    && std::abs (tr.combBpm - bpm) <= kTempoMotionDeviation * bpm
+                    && longAgrees;
+    const bool extend = solid && ! driftGuarded;
     const auto update = [&] (bool& held, double& outSec, double& inSec, bool output)
     {
+        // Nominal latch, updated first. While it is closed a green block must
+        // not hand the heard path a fresh grace or a fresh four quarters.
+        const bool holdBudget = output && controlGuarded;
         if (disabled || (! tr.percussionShouldPlay && ! output))
         {
             held = false;
             outSec = inSec = 0.0;
+            if (output)
+                guardExtraQuarters = 0.0;
         }
         else if (! tr.percussionShouldPlay)
         {
             // Waiting again does not revive a rejected output entry.
-            outSec = inSec = 0.0;
+            inSec = 0.0;
+            if (! holdBudget)
+            {
+                outSec = 0.0;
+                if (output)
+                    guardExtraQuarters = 0.0;
+            }
         }
         // A projected pulse may sustain a playing part, never open a new
         // entry or release a guard that was already holding it silent.
         else if (red && (held || badEntry || ! tr.projectedPulse || tr.state != TrackingState::following))
         {
+            const double prev = outSec;
             outSec += blockSec;
             inSec = 0.0;
-            if (outSec >= kGuardEnterSec || (output && badEntry))
+            bool extra = false;
+            if (output && extend && outSec >= kGuardEnterSec)
+            {
+                // Quarter-lengths at the clock rate, including the block that
+                // lands exactly on the grace. A zero slice there is still
+                // inside the budget.
+                const double from = std::max (prev, kGuardEnterSec);
+                const double add = outSec > from
+                    ? (outSec - from) * static_cast<double> (bpm) / 60.0 : 0.0;
+                if (guardExtraQuarters + add < 4.0)
+                {
+                    guardExtraQuarters += add;
+                    extra = true;
+                }
+            }
+            if ((outSec >= kGuardEnterSec && ! extra) || (output && badEntry))
                 held = true;
         }
         else
         {
-            outSec = 0.0;
+            // Extra quarters already spent, and the red is no longer the
+            // supported pulse: close. A projected pulse may still sustain a
+            // part that was never held; that path has spent nothing.
+            // Green keeps a part that has not latched. It does not open one.
+            if (output && red && guardExtraQuarters > 0.0 && ! extend)
+                held = true;
+            if (! holdBudget)
+            {
+                outSec = 0.0;
+                if (output)
+                    guardExtraQuarters = 0.0;
+            }
             inSec += blockSec;
             if (held && inSec >= kGuardLeaveSec && tr.clock.wrappedBar)
                 held = false;
         }
     };
-    // Muting must not change the counterfactual own-onset witness and its epochs.
     update (controlGuarded, controlGuardOutSec, controlGuardInSec, false);
     update (driftGuarded, guardOutSec, guardInSec, true);
     // From silence there is no tail to fade, and no first note should leak out.
@@ -2226,7 +2311,11 @@ void VirtualPercussionEngine::processBlock (const float* const* inputs, int numI
     // while the part does another. docs/TODO.md item 118.
     updateDriftGuard (tr, numSamples);
     const bool controlPartAudible = tr.percussionShouldPlay && ! standingDown && ! controlGuarded;
-    const bool partAudible = controlPartAudible && ! driftGuarded;
+    const bool partAudible = tr.percussionShouldPlay && ! standingDown && ! driftGuarded;
+    // Strokes follow whichever bus is open. The control gain still mutes the
+    // nominal witness on the original schedule; the leak ring keeps whatever
+    // the speakers actually emitted.
+    const bool renderAudible = controlPartAudible || partAudible;
 
 #if defined(VP_ENABLE_RECORDED_LOOPS) && VP_ENABLE_RECORDED_LOOPS
     // The recorded percussionist. With the flag off - which is the default -
@@ -2236,7 +2325,7 @@ void VirtualPercussionEngine::processBlock (const float* const* inputs, int numI
     HybridPercussionRenderer::Input hin;
     hin.tick = tr.clock;
     hin.regime = tr.regime;
-    hin.audible = controlPartAudible;
+    hin.audible = renderAudible;
     hin.bpm = tr.clock.tempoBpm > 40.0f ? tr.clock.tempoBpm
                                         : (tr.bpm > 40.0f ? tr.bpm : 120.0f);
     hin.style = chosen;
@@ -2254,11 +2343,13 @@ void VirtualPercussionEngine::processBlock (const float* const* inputs, int numI
                    controlL.data(), controlR.data());
 #else
     percussion.render (outL.data(), outR.data(), numSamples, tr.clock,
-                       controlPartAudible, controlL.data(), controlR.data());
+                       renderAudible, controlL.data(), controlR.data());
 #endif
 
-    // Fade the whole percussion bus, including tails, before output AND leak
-    // reference. Clock, analysis and monitor click retain their own timing.
+    // Fade tails before the speakers and the leak ring. The ring is that
+    // emitted audio, so the canceller sees the same part the room can.
+    // Nominal control keeps its own envelope. Analysis and the monitor
+    // click keep their own timing.
     applyDriftGuardGain (numSamples, driftGuarded, partAudible, controlPartAudible);
 
     const bool monitorClick = clickEnabled.load (std::memory_order_relaxed);
@@ -2288,6 +2379,19 @@ void VirtualPercussionEngine::processBlock (const float* const* inputs, int numI
                               numOutputs > 1 ? outputs[1] : nullptr, numSamples);
 
     pushOutputToRing (numSamples, master, controlL.data(), controlR.data());
+    // Nominal permission is stored later and is not this. A block that reached
+    // the speakers while the heard guard was open is the real entrance.
+    if (! tr.percussionShouldPlay)
+        outputHasSounded = false;
+    else if (! driftGuarded && emittedPeakLast > 1.0e-4f)
+    {
+        if (! outputHasSounded)
+        {
+            guardSource = static_cast<int> (source);
+            guardEpoch = analysisEpoch.load (std::memory_order_relaxed);
+        }
+        outputHasSounded = true;
+    }
 
     lastBpm.store (tr.bpm, std::memory_order_relaxed);
     // After the BPM: a page that sees this generation sees its tempo.

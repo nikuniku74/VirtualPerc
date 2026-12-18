@@ -426,6 +426,8 @@ public:
             activation dump. Scalars only; no work is added to the callback. */
         uint64_t      analysisFrameIndex = 0;
         int64_t       analysisSample = 0;
+        /** neural.samplesFed() minus analysisSample. -1 without a neural publication. */
+        int64_t       analysisAgeSamples = -1;
         float         pBeat = 0.0f;
         float         pDownbeat = 0.0f;
         /** Measured analysis-plus-output delay the clock is running ahead by. */

@@ -10661,6 +10661,254 @@ struct EngineAudioProbe
                      sr, block, 1000.0 * ramp / sr, silent, held, reference, smooth);
         return exactUnity && smooth && reference && nominal && silent && held && prior == 1.0f;
     }
+
+    // TODO180. Heard output may spend four clock quarters after the 3 s grace,
+    // only after a real stroke on a fresh direct feed. analysisAgeSamples is 0
+    // when the publication is current and >= one beat when it is stale (-1 is
+    // unpublished). The sample cursor keeps moving either way. Nominal control
+    // stays on the original 3 s mute. MIC and a manual tempo never extend.
+    static bool extensionGuard (double sr, int block)
+    {
+        bool ok = true;
+        const char* why = nullptr;
+        auto check = [&] (bool cond, const char* what)
+        {
+            if (! cond && why == nullptr)
+                why = what;
+            ok = ok && cond;
+        };
+        const int64_t beatSamples = static_cast<int64_t> (sr * 0.5); // 120 BPM
+        auto arm = [&] (VirtualPercussionEngine& e, FollowSource source, bool sounded)
+        {
+            e.sampleRate = sr;
+            e.cfg.driftGuard.store (true);
+            e.cfg.tempoFollow.store (true);
+            e.cfg.tempoOctaveAuto.store (true);
+            e.cfg.startImmediately.store (false);
+            e.cfg.followSource.store (static_cast<int> (source));
+            e.analysisEpoch.store (0);
+            e.inputRestartPending.store (false);
+            e.lastAudible.store (true);
+            e.standingDown = false;
+            e.outputHasSounded = sounded;
+            e.guardSource = static_cast<int> (source);
+            e.guardEpoch = 0;
+            e.guardExtraQuarters = 0.0;
+            e.driftGuarded = e.controlGuarded = false;
+            e.guardOutSec = e.guardInSec = 0.0;
+            e.controlGuardOutSec = e.controlGuardInSec = 0.0;
+        };
+        auto pulse = [] (float bpm)
+        {
+            BeatTracker::Output tr;
+            tr.percussionShouldPlay = true;
+            tr.state = TrackingState::following;
+            tr.followBar = FollowBar::following;
+            tr.shortFitResidual = 0.08f; // red, still inside the solid band
+            tr.hypValid = true;
+            tr.confidence = 0.9f;
+            tr.fitCoverage = 1.0f;
+            tr.clock.tempoBpm = bpm;
+            tr.neuralBpm = tr.combBpm = tr.longFitBpm = bpm;
+            tr.tempoTransitionState = TempoTransitionState::stable;
+            tr.analysisAgeSamples = 0;
+            return tr;
+        };
+        auto feed = [] (VirtualPercussionEngine& e, BeatTracker::Output& tr,
+                        int64_t& cursor, int n, int64_t age)
+        {
+            cursor += n;
+            tr.analysisSample = cursor;
+            tr.analysisAgeSamples = age;
+            e.updateDriftGuard (tr, n);
+        };
+        auto setBpm = [] (BeatTracker::Output& tr, float bpm)
+        {
+            tr.clock.tempoBpm = tr.neuralBpm = tr.combBpm = tr.longFitBpm = bpm;
+        };
+        auto opened = [&] (VirtualPercussionEngine& e, BeatTracker::Output& tr, int64_t& cursor)
+        {
+            arm (e, FollowSource::internalPlayer, true);
+            tr = pulse (120.0f);
+            cursor = 0;
+            int walked = 0;
+            const int stop = static_cast<int> (sr * (kGuardEnterSec + 1.0)) + block;
+            while (walked < stop
+                   && ! (e.controlGuarded && ! e.driftGuarded && e.guardExtraQuarters > 0.0))
+            {
+                feed (e, tr, cursor, block, 0);
+                walked += block;
+            }
+            return e.controlGuarded && ! e.driftGuarded
+                && e.guardExtraQuarters > 0.0 && e.guardExtraQuarters < 0.5;
+        };
+
+        {
+            VirtualPercussionEngine e;
+            arm (e, FollowSource::internalPlayer, false);
+            e.lastAudible.store (false);
+            auto tr = pulse (120.0f);
+            int64_t cursor = 0;
+            feed (e, tr, cursor, block, 0);
+            check (e.driftGuarded && ! e.controlGuarded && e.guardExtraQuarters == 0.0,
+                   "first-red");
+        }
+
+        {
+            VirtualPercussionEngine e;
+            arm (e, FollowSource::internalPlayer, false); // permission, no stroke
+            auto tr = pulse (120.0f);
+            int64_t cursor = 0;
+            bool earlyOpen = false;
+            int walked = 0;
+            const int stop = static_cast<int> (sr * (kGuardEnterSec + 0.25)) + block;
+            while (walked < stop)
+            {
+                feed (e, tr, cursor, block, 0);
+                walked += block;
+                if (walked < static_cast<int> (sr * kGuardEnterSec))
+                    earlyOpen = ! e.driftGuarded && ! e.controlGuarded
+                             && e.guardExtraQuarters == 0.0;
+            }
+            check (earlyOpen && e.driftGuarded && e.controlGuarded && e.guardExtraQuarters == 0.0,
+                   "permission");
+        }
+
+        {
+            VirtualPercussionEngine e;
+            arm (e, FollowSource::internalPlayer, true);
+            auto tr = pulse (120.0f);
+            int64_t cursor = 0;
+            bool grace = false, nominal = false, boundary = false, blip = false, blipDone = false;
+            double switchedAt = -1.0;
+            int controlSample = -1, walked = 0;
+            while (walked < static_cast<int> (sr * 12.0) && ! e.driftGuarded)
+            {
+                if (e.controlGuarded && switchedAt < 0.0 && e.guardExtraQuarters >= 1.5)
+                {
+                    switchedAt = e.guardExtraQuarters;
+                    setBpm (tr, 60.0f); // quarters already spent stay at 120
+                }
+                if (! blipDone && e.controlGuarded && e.guardExtraQuarters >= 2.0)
+                {
+                    blipDone = true;
+                    const double kept = e.guardExtraQuarters;
+                    tr.shortFitResidual = 0.01f;
+                    feed (e, tr, cursor, block, 0);
+                    walked += block;
+                    tr.shortFitResidual = 0.08f;
+                    feed (e, tr, cursor, block, 0);
+                    walked += block;
+                    // One green block must not restart the 3 s grace. Control
+                    // stays shut: release still needs a second and a bar.
+                    blip = e.controlGuarded && ! e.driftGuarded
+                        && e.guardOutSec >= kGuardEnterSec
+                        && e.guardExtraQuarters >= kept;
+                    continue;
+                }
+                const bool wasControl = e.controlGuarded;
+                feed (e, tr, cursor, block, 0);
+                walked += block;
+                if (! wasControl && e.controlGuarded && ! e.driftGuarded)
+                {
+                    boundary = true;
+                    controlSample = walked;
+                }
+                if (! e.controlGuarded && e.guardOutSec > 0.5 && e.guardOutSec < kGuardEnterSec)
+                    grace = e.guardExtraQuarters == 0.0 && ! e.driftGuarded;
+                if (e.controlGuarded && ! e.driftGuarded && e.guardExtraQuarters > 0.0)
+                    nominal = true;
+            }
+            const double fromGrace = controlSample > 0
+                ? static_cast<double> (walked - controlSample) / sr : 0.0;
+            // 1.5 quarters at 120, then 60, is ~3.25 s. Four seconds would
+            // retime the whole gap at 60; two seconds would stay at 120.
+            check (grace && boundary && nominal, "nominal");
+            check (blip, "green-blip");
+            check (switchedAt >= 1.5 && switchedAt < 2.0, "bpm-switch");
+            check (e.driftGuarded && e.controlGuarded && e.outputHasSounded, "budget-close");
+            check (e.guardExtraQuarters > 3.5 && e.guardExtraQuarters < 4.0, "four-quarters");
+            check (fromGrace > 2.5 && fromGrace < 3.6, "integrated");
+        }
+
+        {
+            VirtualPercussionEngine e;
+            BeatTracker::Output tr;
+            int64_t cursor = 0;
+            check (opened (e, tr, cursor), "phase-open");
+            tr.observedPhaseErrorBeats = 0.1f;
+            feed (e, tr, cursor, block, 0);
+            check (e.driftGuarded, "phase");
+            tr.percussionShouldPlay = false;
+            feed (e, tr, cursor, block, 0);
+            tr.percussionShouldPlay = true;
+            feed (e, tr, cursor, block, 0);
+            check (e.driftGuarded, "wait");
+        }
+        {
+            VirtualPercussionEngine e;
+            BeatTracker::Output tr;
+            int64_t cursor = 0;
+            check (opened (e, tr, cursor), "support-open");
+            tr.confidence = 0.4f;
+            feed (e, tr, cursor, block, 0);
+            check (e.driftGuarded, "support");
+        }
+        {
+            VirtualPercussionEngine e;
+            BeatTracker::Output tr;
+            int64_t cursor = 0;
+            check (opened (e, tr, cursor), "stale-open");
+            feed (e, tr, cursor, block, beatSamples / 2);
+            check (! e.driftGuarded, "stale-half");
+            feed (e, tr, cursor, block, beatSamples); // >= one beat; cursor still moved
+            check (e.driftGuarded && e.guardExtraQuarters < 2.0, "stale");
+        }
+        {
+            VirtualPercussionEngine e;
+            BeatTracker::Output tr;
+            int64_t cursor = 0;
+            check (opened (e, tr, cursor), "epoch-open");
+            e.analysisEpoch.store (1);
+            feed (e, tr, cursor, block, 0);
+            check (e.driftGuarded && ! e.outputHasSounded && e.guardExtraQuarters == 0.0, "epoch");
+            tr.shortFitResidual = 0.01f;
+            tr.clock.wrappedBar = true;
+            feed (e, tr, cursor, block, 0);
+            check (e.driftGuarded, "early-bar");
+            tr.clock.wrappedBar = false;
+            bool held = true;
+            for (int quiet = 0; quiet < static_cast<int> (sr * kGuardLeaveSec) + block; quiet += block)
+            {
+                feed (e, tr, cursor, block, 0);
+                held = held && e.driftGuarded;
+            }
+            check (held, "no-bar");
+            tr.clock.wrappedBar = true;
+            feed (e, tr, cursor, block, 0);
+            check (! e.driftGuarded, "bar");
+        }
+
+        for (int kind = 0; kind < 4; ++kind)
+        {
+            VirtualPercussionEngine e;
+            arm (e, kind == 0 ? FollowSource::speaker : FollowSource::internalPlayer, true);
+            auto tr = pulse (120.0f);
+            if (kind == 1) tr.tempoOwned = true;
+            if (kind == 2) e.cfg.startImmediately.store (true);
+            if (kind == 3) e.cfg.tempoOctaveAuto.store (false);
+            int64_t cursor = 0;
+            for (int walked = 0; walked < static_cast<int> (sr * (kGuardEnterSec + 0.4)) + block; walked += block)
+                feed (e, tr, cursor, block, 0);
+            check (e.driftGuarded && e.controlGuarded && e.guardExtraQuarters == 0.0 && e.outputHasSounded,
+                   kind == 0 ? "mic" : "manual");
+        }
+
+        std::printf ("guard-fade extension sr=%.0f block=%d %s%s%s\n",
+                     sr, block, ok ? "PASS" : "FAIL", why != nullptr ? " " : "",
+                     why != nullptr ? why : "");
+        return ok;
+    }
 };
 
 struct BeatTrackerTimingProbe
@@ -14218,6 +14466,9 @@ void vpRunDriftGuardFadeTests (int& passed, int& failed)
     for (double sr : { 44100.0, 48000.0 })
         for (int block : { 64, 256, 1024 })
             (vp::EngineAudioProbe::run (sr, block) ? passed : failed)++;
+    for (double sr : { 44100.0, 48000.0 })
+        for (int block : { 64, 256, 1024 })
+            (vp::EngineAudioProbe::extensionGuard (sr, block) ? passed : failed)++;
 }
 
 void vpRunStrongEighthTests (int& passed, int& failed)

@@ -7395,6 +7395,37 @@ Passano otto gruppi di test sul Mac, compresi i controlli negativi per
 metà tempo. Restano 8 fallimenti harmonic-audio. Restano da verificare
 ascolto, carico e latenza su iPad con band senza click.
 
+### 180. Evitare interruzioni su un tempo ancora sostenuto 🟡 (2026-12-18)
+
+Solo su BRANO/MIXER automatici dopo un'uscita effettiva, il guard può
+rimandare il muto oltre i consueti 3 s di rosso per altri quattro quarti,
+integrati al BPM del clock. Servono una stima neurale più recente di un
+quarto, fase entro 1/16 di quarto, buona copertura e confidenza, accordo
+di rete, clock, pettine e fit lungo se disponibile. Il controllo nominale
+mantiene la vecchia temporizzazione: un blocco verde isolato non rinnova
+il margine. Il cancellatore usa l'uscita realmente emessa. Ingresso e
+riapertura invariati: il rientro sul primo quarto pulito è stato scartato
+(Vivere MIXER +427/+455 ms, 1000 Giorni BRANO quarto errato).
+
+VPTrack Release contro 7a7615f, 78 sintetiche, 8 live e 16 avvii brevi.
+Quarti interi prima senza segnale e ora con picco in uscita, non durata
+dei campioni non nulli. Velocità dalla fase fra due battiti di riferimento.
+
+| Prova | Primo segnale 179 → 180 | Quarti recuperati entro ±4% | Scarto assoluto max |
+|---|---:|---:|---:|
+| Una canzone per te BRANO | 20,15 → 20,15 s | 4/4 (2,76 s) | 28 ms |
+| Una canzone per te MIXER | 31,74 → 31,74 s | 5/5 (3,48 s) | 16 ms |
+| 1000 Giorni BRANO 44,1 kHz, START +0,1 e +3 s | 13,75 → 13,75 s | 4/5 per prova | 34 ms |
+
+90/102 coppie identiche, 12 con sola colonna `protetto` diversa nei
+`.pul`. Nessun ingresso spostato, nessun quarto intero perso. Somma sulle
+prove (incluse varianti dello stesso passaggio): 33,67 s, 42/47 quarti
+entro ±4%, p90 di fase 35 ms, 21 oltre 25 ms. Nessun miglioramento della
+griglia né dell'ingresso iniziale. Mac e iOS Release non firmata, guard-fade
+12/12 (44,1/48 kHz, blocchi 64/256/1024), altri dieci gruppi superati;
+restano gli otto FAIL harmonic-audio. Resta ascolto su iPad con ritorno
+reale del mixer. Banco storico completo non disponibile.
+
 ## Standby
 
 Lavoro **non bloccante** se usi solo **PATTERN** (motore sintetico / `GrooveEngine`, switch LOOP spento). Il codice del ciclo Codex (tempo rapido, suddivisione congas, canceller, epoch/make-up, 156 BPM, test) è già nel tree; qui resta la **chiusura formale** e l'integrazione **loop registrati** (altro documento).

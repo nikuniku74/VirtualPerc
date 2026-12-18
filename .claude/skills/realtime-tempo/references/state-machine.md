@@ -53,6 +53,18 @@ Nominal control generation AND its original guard fade must stay independent
 of the actual early veto; changing either lost three files in rejected trials.
 The tonal intro still has a displaced quarter grid; see verification.md.
 
+TODO180 (2026-12-18): after actual percussion output, direct AUTO only,
+the heard guard can spend up to four additional red quarters after 3 s
+while the fresh neural estimate, comb, phase and clock still agree.
+Measure age against samples fed, not just a moving publication index.
+Keep the nominal guard's schedule; while it remains latched a momentary
+green reading cannot renew the grace. Render if either path needs it and
+keep the echo reference post-gain. Never use this to open or reopen:
+releasing on a quarter instead of a bar was measured >400 ms out on a live
+take. Against 179, 90/102 pairs identical, 12 only change `protetto` in
+the pulse trace. 42/47 regained quarters within 4%, none lost, first
+signal unchanged. No phase improvement claimed. See TODO180.
+
 ## START after PLAY and explicit source replacement (2026-10-26, TODO163)
 
 `heldBpm` may be a provisional reading, not a proven lock. START must not
