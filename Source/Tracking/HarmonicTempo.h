@@ -107,6 +107,35 @@ public:
         write = (write + 1) % kKeep;
         if (count < kKeep)
             ++count;
+
+        // Before the general sweep, require every change to mark one
+        // consecutive bar. Recheck on each date, including the eighth,
+        // so an invalidated early fit cannot leak into the normal search.
+        if (count >= kEarlyChanges && count <= kLeastChanges)
+        {
+            settledBpm = settledR = 0.0f;
+            // Fit all dates so detector jitter on the endpoints does not
+            // dictate the tempo. The ring has not wrapped at this point.
+            const double mid = 0.5 * (count - 1);
+            double sum = 0.0, slope = 0.0, norm = 0.0;
+            for (int i = 0; i < count; ++i)
+            {
+                const double x = i - mid;
+                sum += at[i];
+                slope += x * at[i];
+                norm += x * x;
+            }
+            const double bar = slope / norm;
+            if (bar < kShortestBar || bar > 240.0 / 50.0)
+                return;
+            const double origin = sum / count - mid * bar;
+            for (int i = 0; i < count; ++i)
+                if (std::abs (at[i] - origin - i * bar) > 0.02 * bar)
+                    return;
+            originSeconds = origin;
+            settledBpm = static_cast<float> (240.0 / bar);
+            settledR = coherenceAt (static_cast<float> (bar));
+        }
     }
 
     /** One block of time passing, and a slice of the search.
@@ -208,7 +237,7 @@ public:
     }
     bool phaseValid() const noexcept
     {
-        return settledBpm >= 50 && settledR >= 0.80f && count >= kLeastChanges
+        return settledBpm >= 50 && settledR >= 0.80f && count >= kEarlyChanges
                && ageSeconds() <= freshnessSeconds();
     }
     /** Absolute quarter position, referred to the beginning of this callback. */
@@ -249,7 +278,8 @@ private:
         measure and short enough that a song which really changes tempo is not
         held back by what it was doing at the top. */
     static constexpr int   kKeep = 64;
-    /** Below this there is nothing to fit. */
+    static constexpr int   kEarlyChanges = 6;
+    /** Irregular and skipped changes need the full period search. */
     static constexpr int   kLeastChanges = 8;
     /** Below this the changes are not on a period at all. Measured: the cases
         that work sit at 0.89 and above, the human-timing case at 0.46, and the

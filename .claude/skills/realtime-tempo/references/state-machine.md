@@ -2,6 +2,14 @@
 
 Moved verbatim from SKILL.md section 6 on 2026-10-07. Chronological log: newest entries are often at the top of a section, older ones further down; grep for the symbol you are touching. When you change a decision, update the entry that justified it.
 
+## Early harmonic entry (TODO173)
+
+Before the normal eight-change sweep, six consecutive changes can establish
+a bar if every residual is within 2% of its fitted duration. Check again at
+seven and eight. This assumes one change per four quarters. Neural priority
+and speaker exclusion remain. The articulated audio probe enters at 18.571 s
+instead of 23.365 s, still outside the eight-beat goal.
+
 ## Replacement grid before the first interval fit (TODO172)
 
 A valid replacement grid can have zero fitCoverage. For an automatic player

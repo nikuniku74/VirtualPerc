@@ -7206,6 +7206,24 @@ sintetici, ma demo BRANO da 4,26 a 6,42 s. Build iOS Release senza firma,
 otto gruppi di test mirati sul Mac. Restano prova su dispositivo, ascolto
 e misura con la band. Il risultato iPhone del punto 171 precede questa modifica.
 
+### 173. Ingresso armonico senza batteria 🟡 (2026-12-18)
+
+Solo quando manca il tempo neurale, in ingresso diretto. Prima della
+scansione ordinaria su otto cambi, sei date consecutive possono dare il
+tempo se ciascuna dista al massimo il 2% di battuta dalla retta stimata.
+Ipotesi di quattro quarti per cambio. Una settima data incoerente la ritira.
+
+| Test Mac Release a 100 BPM | Prima | Dopo |
+|---|---:|---:|
+| Ingresso con date note a 48 kHz | 18,784 s | 13,387 s |
+| Stima valida con audio sintetico articolato | 22,096 s | 17,019 s |
+| Ingresso sullo stesso audio | 23,365 s | 18,571 s |
+| Peggior errore clock | 29,85 ms | 30,06 ms |
+
+Passano harmonic-entry e state-timing. harmonic-audio mantiene gli stessi
+9 fallimenti, incluso il limite di ingresso entro otto quarti. Restano
+sostenuti, ambiguità di ottava e prova con strumenti reali e iPad.
+
 ## Standby
 
 Lavoro **non bloccante** se usi solo **PATTERN** (motore sintetico / `GrooveEngine`, switch LOOP spento). Il codice del ciclo Codex (tempo rapido, suddivisione congas, canceller, epoch/make-up, 156 BPM, test) è già nel tree; qui resta la **chiusura formale** e l'integrazione **loop registrati** (altro documento).

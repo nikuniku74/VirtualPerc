@@ -11449,7 +11449,7 @@ struct BeatTrackerTimingProbe
             perc.render (audio.data()+pos,right,block,out.clock,out.percussionShouldPlay);
             if (out.percussionShouldPlay && entered < 0) entered = start;
         }
-        bool ok = speaker ? entered < 0 : entered > 0 && std::fabs(out.bpm-100)<1;
+        bool ok = speaker ? entered < 0 : entered >= 12.19 && entered < 17 && std::fabs(out.bpm-100)<1;
         double worstAudioMs = 0;
         int attacks = 0;
         if (!speaker && entered > 0)
@@ -11867,6 +11867,18 @@ void vpRunWideTempoStepTest (int& passed, int& failed)
 
 void vpRunHarmonicEntryTest (int& passed, int& failed)
 {
+    // Five dates cannot decide. A late seventh must withdraw the early fit.
+    vp::HarmonicTempo probe;
+    probe.prepare (48000);
+    bool regular = true;
+    for (int i = 0; i < 7; ++i)
+    {
+        probe.addChange (i == 6 ? 12000 : (i % 2 ? 960 : 240), 1.0f);
+        regular &= probe.phaseValid() == (i == 5);
+        probe.process (96000);
+    }
+    std::printf ("harmonic-entry early fit and withdrawal %s\n", regular ? "PASS" : "FAIL");
+    (regular ? passed : failed)++;
     for (double sr : {44100.0,48000.0})
     for (bool speaker : {false,true})
         (vp::BeatTrackerTimingProbe::harmonicEntry(sr,speaker) ? passed : failed)++;
