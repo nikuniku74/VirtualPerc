@@ -11848,6 +11848,47 @@ static void bassEnvelopeOctave (int& passed, int& failed)
         const int s = runBassLevel (x, sr, 144.0f);
         expect (s == -1, "five strong-weak bass attacks every four neural quarters halve");
     }
+    // A previous slow fit, five accented notes and separate chord changes
+    // must all support the slower level. The bass alone cannot place beat one.
+    {
+        auto x = buf (8.5);
+        for (int i = 0; i < 6; ++i)
+            addBassNote (x, sr, 0.1 + 1.5 * i, 55.0f, i % 2 ? 0.18f : 0.42f, 3.0f, 1.1);
+        vp::BassLevel bass;
+        bass.prepare (sr);
+        bass.process (x.data(), static_cast<int> (x.size()));
+        double spacing = 0.0, age = 0.0;
+        expect (! bass.alternatingPairs (160.0f, spacing, age),
+                "a fast reading with no measured slower pulse stays put");
+        bass.rememberSlowerLevel (80.0f);
+        expect (bass.alternatingPairs (160.0f, spacing, age)
+                && std::abs (spacing - 1.5) < 0.03,
+                "regular alternating bass confirms the previously measured half tempo");
+        expect (! bass.alternatingPairs (120.0f, spacing, age),
+                "unrelated bass spacing cannot force a half tempo");
+        bass.reset();
+        expect (! bass.alternatingPairs (160.0f, spacing, age),
+                "a new epoch has no previous slow pulse");
+
+        const auto chords = [] (double middle, double last)
+        {
+            vp::HarmonicTempo tempo;
+            tempo.prepare (48000);
+            // A detector may report earlier samples in the current block.
+            tempo.process (48000 * 9);
+            for (double t : { 2.0, middle, last })
+                tempo.addChange (static_cast<int> ((t - 9.0) * 48000), 1.0f);
+            return tempo;
+        };
+        expect (chords (4.25, 6.5).supportsBassPairs (1.5, 1.0),
+                "chords on and between bass accents corroborate the slow quarter");
+        expect (! chords (3.5, 6.5).supportsBassPairs (1.5, 1.0),
+                "changes only on bass accents leave the octave ambiguous");
+        expect (! chords (4.625, 6.5).supportsBassPairs (1.5, 1.0),
+                "a chord on the fast subdivision does not confirm the slower pulse");
+        expect (! chords (4.25, 6.5).supportsBassPairs (1.5, 1.35),
+                "matching rates with conflicting phase are rejected");
+    }
     // Same notes heard at the true quarter are every two quarters: no move.
     {
         auto x = buf (9.0);

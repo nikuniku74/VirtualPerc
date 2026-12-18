@@ -7362,6 +7362,39 @@ Otto gruppi mirati superati sul Mac. Restano 8 fallimenti harmonic-audio.
 Nessun anticipo o miglioramento di fase misurato su queste tracce.
 Da verificare su iPad con ingresso diretto e band senza click.
 
+### 179. Ritrovare il tempo lento con basso e accordi prima dell'ingresso 🟡
+
+Se la rete passa a un tempo doppio, il basso può recuperare il livello
+lento misurato di recente anche con note deboli fra gli accenti. Cinque
+accenti regolari con intensità alternata devono concordare con almeno tre
+cambi armonici distribuiti su almeno quattro quarti, sia sugli accenti
+che fra gli accenti, con maggioranza pesata. Confronto delle età perché
+le due analisi possono avere origini diverse. Solo AUTO diretto prima
+della prima entrata, nei limiti del 177 e con la conferma asincrona del
+178. Nessun movimento di fase ricavato da un singolo attacco.
+
+VPTrack ONNX Release, 178 → 179, BRANO a 48 kHz, renderSong con batteria
+e basso, seed 6281, clip da 60 s. Tempo attivo misurato localmente dalla
+fase secondo lo stesso banco del 177.
+
+| Mix | Secondi a tempo doppio | Secondi entro ±4% | Primo segnale |
+|---|---:|---:|---:|
+| 76 BPM | 42,18 → 0 | 0 → 40,42 | 15,01 → 17,35 s |
+| 80 BPM | 39,53 → 0 | 0 → 36,20 | 20,22 → 20,95 s |
+
+Con la misura locale restano 1,96 e 2,60 s attivi fuori tolleranza.
+Interpolando gli attraversamenti della fase zero dal primo segnale,
+52/53 e 51/51 intervalli completi sono entro ±4%. Il primo segnale
+arriva più tardi. Gli anticipi mediani misurati dal banco restano circa
+30 e 35 ms. I due casi sono stati usati nello sviluppo.
+
+Le altre 100 prove hanno tracce di tempo e uscita identiche al 178,
+compresi i quattro live interi in BRANO e MIXER e 16 avvii brevi.
+Nessun guadagno rilevato sui live o sulla musica senza batteria.
+Passano otto gruppi di test sul Mac, compresi i controlli negativi per
+metà tempo. Restano 8 fallimenti harmonic-audio. Restano da verificare
+ascolto, carico e latenza su iPad con band senza click.
+
 ## Standby
 
 Lavoro **non bloccante** se usi solo **PATTERN** (motore sintetico / `GrooveEngine`, switch LOOP spento). Il codice del ciclo Codex (tempo rapido, suddivisione congas, canceller, epoch/make-up, 156 BPM, test) è già nel tree; qui resta la **chiusura formale** e l'integrazione **loop registrati** (altro documento).

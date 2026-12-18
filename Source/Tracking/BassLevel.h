@@ -83,6 +83,8 @@ public:
         onsetWrite = 0;
         onsetCount = 0;
         clock = 0.0;
+        priorBpm = 0.0f;
+        priorTime = 0.0;
         quietSec = 0.0;
         minSince = 1.0e9f;
         std::fill (hops, hops + kHist, 0.0f);
@@ -112,6 +114,80 @@ public:
     }
 
     int storedOnsets() const noexcept { return onsetCount; }
+
+    // A fast reading is ambiguous only if the network had already measured
+    // a slower pulse in this phrase. Keep its time on the bass sample clock.
+    void rememberSlowerLevel (float bpm) noexcept
+    {
+        priorBpm = bpm;
+        priorTime = clock;
+    }
+
+    // A weak note between two accents can hide the alternation from suggest().
+    // This relaxed reading needs independent chord evidence before it may vote.
+    // Return the observed half-note spacing and age, never a clock position.
+    bool alternatingPairs (float bpm, double& spacing, double& age) const noexcept
+    {
+        if (onsetCount < 5 || ! (bpm > 0.0f))
+            return false;
+        const double target = 240.0 / bpm;
+        if (std::abs (priorBpm * 2.0f / bpm - 1.0f) > 0.10f || clock - priorTime > 6.0 * target)
+            return false;
+        const auto recent = [&] (int i) -> const Onset&
+        {
+            return onsets[(onsetWrite + kOnsets - 1 - i) % kOnsets];
+        };
+        // At most one passing note after the last accent.
+        for (int start = 0; start <= 1; ++start)
+        {
+            const auto& last = recent (start);
+            if (clock - last.t > 1.5 * target)
+                break;
+            float peak[5] { last.rise };
+            float weakest = last.rise;
+            float skipped = start ? recent (0).rise : 0.0f;
+            int n = 1;
+            double span = 0.0;
+            for (int i = start + 1; i < onsetCount && n < 5; ++i)
+            {
+                const auto& note = recent (i);
+                const double distance = last.t - note.t;
+                if (distance > (n + 0.10) * target)
+                    break;
+                if (distance < (n - 0.10) * target)
+                {
+                    skipped = std::max (skipped, note.rise);
+                    continue;
+                }
+                // A short echo can occur inside the same timing window.
+                const Onset* accent = &note;
+                while (i + 1 < onsetCount && last.t - recent (i + 1).t <= (n + 0.10) * target)
+                {
+                    const auto& other = recent (++i);
+                    skipped = std::max (skipped, std::min (accent->rise, other.rise));
+                    if (other.rise > accent->rise)
+                        accent = &other;
+                }
+                peak[n++] = accent->rise;
+                weakest = std::min (weakest, accent->rise);
+                span = last.t - accent->t;
+            }
+            if (n != 5 || weakest < 0.003f || skipped * 2.0f >= weakest)
+                continue;
+            // Each pair must agree on the stronger side. One loud hit
+            // cannot establish a second, slower pulse.
+            const float hi = std::min (peak[1], peak[3]);
+            const float lo = std::max (peak[1], peak[3]);
+            const bool odd = hi > 1.25f * std::max (peak[2], peak[4]);
+            const bool even = std::min (peak[0], peak[2]) > 1.25f * lo;
+            if (! odd && ! even)
+                continue;
+            spacing = span / 4.0;
+            age = clock - last.t;
+            return true;
+        }
+        return false;
+    }
 
     /** -1 halve, +1 double, 0 leave the neural quarter alone. */
     int suggest (float neuralBpm) const noexcept
@@ -242,6 +318,7 @@ private:
         {
             onsetWrite = 0;
             onsetCount = 0;
+            priorBpm = 0.0f;
             minSince = 1.0e9f;
             quietSec = 0.0;
             return;
@@ -302,6 +379,8 @@ private:
     static constexpr int kOnsets = 12;
 
     double sr = 48000.0;
+    float priorBpm = 0.0f;
+    double priorTime = 0.0;
     double clock = 0.0;
     double quietSec = 0.0;
     int hopSamples = 240;

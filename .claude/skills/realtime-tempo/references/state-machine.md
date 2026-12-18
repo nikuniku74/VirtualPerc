@@ -276,3 +276,12 @@ level in the tracker and in the worker request. Test the full timeout with
 a live input envelope and no publications. Silent input clears the hint
 after 1.5 s, masking failures in the 8 s timeout. A confirmed level survives
 clearing the history. All 102 paired runs match the incoming TODO177 traces.
+
+TODO179: only before the first direct AUTO entry, a recent measured slow
+level can be recovered when weak passing notes obscure five alternating
+bass accents. Require chord changes both on and between accents spanning
+at least four slower beats. Compare event ages, since detector histories
+reset independently. Reuse the normal level request and acknowledgement.
+Two development mixes recover 76.62 s within 4% combined, with later first
+signals. The other 100 traces match TODO178, including all live probes.
+No evidence yet for corrections to a non-octave neural error.

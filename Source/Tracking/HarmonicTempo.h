@@ -217,6 +217,39 @@ public:
     /** How many changes the estimate is standing on. */
     int changes() const noexcept { return count; }
 
+    // Compare ages, since the bass and harmony readers can start at different
+    // times. Chords only on the bass accents cannot disambiguate the pulse.
+    bool supportsBassPairs (double spacing, double bassAge) const noexcept
+    {
+        if (! (spacing > 0.0) || count < 3)
+            return false;
+        const double now = absPos / sampleRate;
+        int matches = 0, sides = 0;
+        double aligned = 0.0, total = 0.0;
+        int newest = 0, oldest = 0;
+        for (int i = 0; i < std::min (count, 8); ++i)
+        {
+            const int j = (write + kKeep - 1 - i) % kKeep;
+            const double age = now - at[j];
+            if (age - bassAge > 6.0 * spacing)
+                break;
+            total += w[j];
+            const double beats = (age - bassAge) * 2.0 / spacing;
+            const int beat = static_cast<int> (std::lround (beats));
+            if (std::abs (beats - beat) > 0.125)
+                continue;
+            if (matches == 0)
+                newest = beat;
+            else if (oldest == beat)
+                continue;
+            oldest = beat;
+            sides |= 1 << (beat & 1);
+            aligned += w[j];
+            ++matches;
+        }
+        return matches >= 3 && 2.0 * aligned > total && sides == 3 && oldest - newest >= 4;
+    }
+
     double ageSeconds() const noexcept
     {
         return lastChangeSeconds < 0 ? 1e9 : absPos / sampleRate - lastChangeSeconds;

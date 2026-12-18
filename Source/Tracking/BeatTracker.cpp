@@ -1647,6 +1647,13 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
         }
     }
 
+    // Remember a measured slow pulse before an octave jump. The decoder
+    // can discard its fit several callbacks before publishing the new rate.
+    if (collectBass && periodic && ! harmonicSourceActive && ! bpmJumped
+        && nnBpm * 2.0f <= kOctaveTooFast * 1.10f
+        && bassFitSamples > static_cast<int> (sampleRate * kHalfLevelSmoothSec))
+        bassLevel.rememberSlowerLevel (nnBpm);
+
     // How well the analysis is fitting, against how well it has been fitting on
     // this song. Nothing downstream of this touches the tempo - see the note on
     // EvidenceTrust for why that is the whole point - it only decides how long
@@ -2117,7 +2124,12 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     // part enters near 9 s).
     if (collectBass && periodic && ! harmonicSourceActive && ! bassLevelHold)
     {
-        const int dir = bassLevel.suggest (nnBpm);
+        int dir = bassLevel.suggest (nnBpm);
+        double spacing = 0.0, age = 0.0;
+        if (dir == 0 && nnBpm >= 2.0f * kOctaveTooSlow
+            && bassLevel.alternatingPairs (nnBpm, spacing, age)
+            && harmonicTempo.supportsBassPairs (spacing, age))
+            dir = -1;
         const float shifted = dir < 0 ? nnBpm * 0.5f : nnBpm * 2.0f;
         const int want = std::clamp (autoOctave + dir, -1, 1);
         // Same floor as the range rule. The ceiling is that bound plus the
