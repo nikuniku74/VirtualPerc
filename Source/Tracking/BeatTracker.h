@@ -95,7 +95,10 @@ public:
     void setSpeakerFollow (bool on) noexcept
     {
         if (speakerFollow != on)
+        {
             glideRebuiltGrid = false;
+            lineLockSamples = 0;
+        }
         speakerFollow = on;
         neural.setLineFeed (! on);
     }
@@ -330,6 +333,7 @@ public:
             // silent clock from snapping to the new file's beat for seconds.
             samplesSinceBeat = 0;
             lockHoldSamples = 0;
+            lineLockSamples = 0;
             lowHoldSamples = 0;
             listeningSamples = 0;
             beatCount = 0;
@@ -649,7 +653,8 @@ private:
     /** The first entry after STOP or a new source waits while the level may
         be half the pulse; see holdEntryForLevel and HalfLevelCheck. */
     HalfLevelCheck halfLevel;
-    /** How long a direct feed has held a confident, comb-agreed lock with START on. */
+    /** Confident, comb-agreed entry time. Direct feeds may retain a completed
+        proof through a tempo change while sounding on a supported grid. */
     int lineLockSamples = 0;
     bool startImmediately = false;
     bool hadPlayed = false;

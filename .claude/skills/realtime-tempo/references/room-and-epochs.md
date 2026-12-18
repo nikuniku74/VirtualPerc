@@ -17,6 +17,16 @@ Moved verbatim from SKILL.md section 5 on 2026-10-07. Chronological log: newest 
   direct feed, kSpeakerLockSec 8 s on the iPad mic, whose small speakers give
   `rhythmSeen` almost no low end (item 132: 4 of 54 `--speaker` files never
   entered; rendered rooms still stay silent at 8 s).
+  **TODO170 (2026-12-18)** Keep an earned direct-feed lock through a temporary
+  comb disagreement or confidence dip only while sounding in FOLLOWING on a
+  valid periodic grid, loud enough, with a beat in the past two periods,
+  settled confidence and a short fit outside the red zone. Reset the counter
+  on STOP, tracker reset, file replacement and direct/acoustic route changes.
+  At 120→126 the old fallback lost 5.22 s of player output even in FOLLOWING.
+  11/42 synthetic and demo pairs recovered gaps, 31 unchanged. Another 4/8
+  independent 44.1 kHz pairs recovered gaps. Extending retention to the mic
+  exposed errors up to 221 ms. Keep its continuous evidence requirement.
+  No live recording bank or iPad listening was available.
 - **`notifyDiscontinuity(lostSeconds)`** is the other case: audio was lost, so
   the beat history is dropped and the timeline advanced - but the committed
   tempo, the regime and the metrical level are kept. A dropout is a reason to

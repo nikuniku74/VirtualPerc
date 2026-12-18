@@ -310,6 +310,7 @@ void BeatTracker::reset() noexcept
     lastInputEpoch = 0;
     waitForQuantize = false;
     heardMusic = false;
+    lineLockSamples = 0;
     hadPlayed = false;
     halfLevel = {};
     sounding = false;
@@ -410,6 +411,7 @@ void BeatTracker::start() noexcept
 void BeatTracker::stop() noexcept
 {
     armed = false;
+    lineLockSamples = 0;
     waitForQuantize = false;
     tapHold = false;
     tapAligned = false;
@@ -2344,13 +2346,21 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     // live (2026-10-21, "spesso non suona"), and on the --speaker bench 4 of 54
     // (UMBRELLA, SPLENDIDA GIORNATA) never entered while locked with
     // confidence 1.0. See kSpeakerLockSec.
-    if (armed && periodic && entryTempoAgrees
-        && currentState == TrackingState::following && smoothedConf > kLineLockConf)
+    const int proofSamples = static_cast<int> (sampleRate * (speakerFollow ? kSpeakerLockSec : kLineLockSec));
+    const bool tracking = armed && periodic && currentState == TrackingState::following;
+    // On a direct feed a tempo change can split the comb and decoder briefly.
+    // Requiring first-entry confidence again silenced a playing part for 5 s
+    // at 120 -> 126. Keep its proof only while recent beats support the grid.
+    // Room reflections can sustain a stale pulse, so keep the mic conservative.
+    const bool keepProof = ! speakerFollow && tracking && sounding && lineLockSamples > proofSamples
+                        && loudEnough && samplesSinceBeat < 2.0 * beatSeconds * sampleRate
+                        && smoothedConf >= kEntryConfSettled && ! tempoOut (currentState, hyp.shortFitResidual);
+    if (tracking && entryTempoAgrees && smoothedConf > kLineLockConf)
         lineLockSamples = std::min (lineLockSamples + numSamples,
                                     static_cast<int> (sampleRate * 60.0));
-    else
+    else if (! keepProof)
         lineLockSamples = 0;
-    const bool lineLocked = lineLockSamples > static_cast<int> (sampleRate * (speakerFollow ? kSpeakerLockSec : kLineLockSec));
+    const bool lineLocked = lineLockSamples > proofSamples;
     const bool alreadyPlaying = armed && periodic && (heardMusic || lineLocked || startImmediately);
     const bool inputIsLive = sawInputStart || alreadyPlaying
                              || tapEstablished || ! tempoFollow;

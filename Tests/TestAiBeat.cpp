@@ -10703,6 +10703,55 @@ struct BeatTrackerTimingProbe
         return true;
     }
 
+    static bool continuousLineLock (int block)
+    {
+        BeatTracker t;
+        constexpr int sr = 48000;
+        t.sampleRate = sr;
+        t.follower.prepare (sr);
+        t.harmonicTempo.prepare (sr);
+        t.reset();
+        t.start();
+        // A feed already running at START has neither a source edge nor a
+        // music-level witness. Earn the fallback with actual beat serials.
+        int pos = 0;
+        auto feed = [&] (float confidence, float comb, float residual)
+        {
+            BeatHypothesis h;
+            h.valid = true;
+            h.bpm = 120.0f;
+            h.combBpm = comb;
+            h.periodSec = 0.5f;
+            h.confidence = confidence;
+            h.shortFitResidual = residual;
+            h.gridSerial = 1;
+            h.beatSerial = 1 + pos / (sr / 2);
+            h.beatPhase = (pos % (sr / 2)) / (sr * 0.5f);
+            t.neural.slot.publish (h);
+            t.inputPeakEnv = 0.1f;
+            pos += block;
+            return t.process (nullptr, block).percussionShouldPlay;
+        };
+        while (pos < sr * 6)
+            if (feed (0.72f, 120.0f, 0.01f))
+                return false;
+        while (pos < sr * 14 && ! feed (0.98f, 120.0f, 0.01f)) {}
+        if (! t.sounding || t.heardMusic || t.sawInputStart)
+            return false;
+        const int end = pos + sr;
+        while (pos < end)
+            if (! feed (0.72f, 126.0f, 0.01f))
+                return false;
+        if (feed (0.72f, 126.0f, 0.10f))
+            return false;
+        while (pos < sr * 22 && ! feed (0.98f, 120.0f, 0.01f)) {}
+        if (! t.sounding)
+            return false;
+        t.stop();
+        t.start();
+        return ! feed (0.98f, 120.0f, 0.01f) && t.lineLockSamples <= block;
+    }
+
     static bool replacementGridMustEarnEntry()
     {
         BeatTracker t;
@@ -11480,6 +11529,13 @@ void vpRunStateTimingTest (int& passed, int& failed)
     std::printf ("state-timing START after PLAY waits for proof, preserving proven/explicit tempo %s\n",
                  startProof ? "PASS" : "FAIL");
     (startProof ? passed : failed)++;
+    for (int block : { 64, 256, 1024 })
+    {
+        const bool ok = vp::BeatTrackerTimingProbe::continuousLineLock (block);
+        std::printf ("state-timing direct lock survives a tempo disagreement only on a trusted grid block=%d %s\n",
+                     block, ok ? "PASS" : "FAIL");
+        (ok ? passed : failed)++;
+    }
     const bool replacementProof = vp::BeatTrackerTimingProbe::replacementGridMustEarnEntry();
     std::printf ("state-timing replacement grid waits for entry proof, then sounds %s\n",
                  replacementProof ? "PASS" : "FAIL");

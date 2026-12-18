@@ -7090,6 +7090,49 @@ FAQ pubblica aggiunta il27/10: `https://virtualpercussionist.it/faq/`, IT/EN,
 resta dichiarato in verifica finché non arriva evidenza d’ascolto e misura;
 nessuna promessa di risoluzione basata sulla sola installazione FULL.
 
+### 170. BRANO e MIXER, continuità durante un cambio di tempo 🟡 (2026-12-18)
+
+Quando manca un attacco netto della sorgente e il livello non basta per
+`heardMusic`, l'ingresso dipende da `lineLockSamples`. Un disaccordo transitorio
+tra stimatori azzerava la prova anche durante FOLLOWING. Il motore chiedeva
+altri quattro secondi consecutivi di conferma. Su ingresso diretto, una volta
+entrati, la prova resta valida con griglia periodica, livello sufficiente,
+ultimo battito entro due periodi, confidenza almeno 0,60 e stima breve fuori
+dalla zona rossa. STOP, reset, sostituzione del file e cambio tra ingresso
+diretto e acustico azzerano il conteggio. Le soglie iniziali restano invariate.
+
+VPTrack Release ONNX, blocchi da 256, confronto con 59109d4. Impulsi di prova
+a tempo noto, nessun ascolto. Il vecchio banco di registrazioni non era
+disponibile. Il vuoto è misurato sui blocchi di uscita a picco zero dopo
+l'ingresso. La fase è lo scarto assoluto dal quarto del clock più vicino,
+incluso l'anticipo del motore. I battiti contati richiedono il consenso del
+tracker senza guardia né sospensione. La misura del tempo usa la differenza
+centrale della fase continua campionata sui battiti di riferimento.
+
+| Prova | Prima | Dopo |
+|---|---:|---:|
+| 120 → 126, vuoto BRANO / MIXER | 5,22 / 5,48 s | 0 / 0 s |
+| 48 kHz, battiti entro il 4% nei tratti modificati | 335/345 | 466/477 |
+| 48 kHz, 345 battiti comuni, mediana / p90 | 15,68 / 42,55 ms | 14,37 / 42,55 ms |
+| 48 kHz, scarti oltre 25 ms sui battiti comuni | 109 | 102 |
+| 44,1 kHz, verifica indipendente, battiti entro il 4% | 239/243 | 298/302 |
+
+48 kHz, 13 segnali più la demo sui tre percorsi, BRANO con START a 0,5 s,
+MIXER a −12 dB e stanza simulata. 31/42 coppie identiche nelle tracce di
+clock e uscita, 11 vuoti eliminati, primo suono invariato in tutti i casi.
+Sui 132 battiti recuperati, 46 oltre 25 ms. Una finestra BRANO a 23,16 s
+passa da +3,60% a +4,68% di velocità, a parità di fase in quel punto.
+La differenza centrale comprende il quarto successivo che prima era muto.
+Con oscillazione continua a 132 BPM il vuoto BRANO di circa 5 s rimane.
+
+44,1 kHz, quattro ulteriori segnali con variazione sinusoidale ±0,3 BPM e
+salto dopo 19 s (102→106, 118→112, 128→124, 112→117), START dopo 0,1/0,5/1/2 s
+in BRANO e confronto MIXER. Quattro vuoti eliminati su otto prove, nessun
+battito corretto perso. Primo ingresso invariato. Scartata la variante che
+manteneva il consenso anche in stanza, con errori fino a 221 ms. Resta ascolto
+su iPad, con brani live e mandata della band. Verificare anche pause, cambi
+di brano, ottava e posizione dell'uno prima di giudicare la resa dal vivo.
+
 ## Standby
 
 Lavoro **non bloccante** se usi solo **PATTERN** (motore sintetico / `GrooveEngine`, switch LOOP spento). Il codice del ciclo Codex (tempo rapido, suddivisione congas, canceller, epoch/make-up, 156 BPM, test) è già nel tree; qui resta la **chiusura formale** e l'integrazione **loop registrati** (altro documento).
