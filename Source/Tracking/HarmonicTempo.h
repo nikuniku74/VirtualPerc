@@ -57,7 +57,8 @@ namespace vp
     The last two are where it breaks and they are named rather than left out. A
     sustained accompaniment - strings, an organ, anything that holds through the
     bar line - blurs the change until the detector cannot place it, and the
-    scatter goes from 34 ms to 552. With drums in the signal the scatter is just
+    scatter goes from 34 ms to 552. A recent run of six regular prominent
+    changes can still recover the pulse after a cluttered introduction. With drums in the signal the scatter is just
     as bad, and there it does not matter: that is the case the network and the
     kick channel already have.
 
@@ -114,27 +115,8 @@ public:
         if (count >= kEarlyChanges && count <= kLeastChanges)
         {
             settledBpm = settledR = 0.0f;
-            // Fit all dates so detector jitter on the endpoints does not
-            // dictate the tempo. The ring has not wrapped at this point.
-            const double mid = 0.5 * (count - 1);
-            double sum = 0.0, slope = 0.0, norm = 0.0;
-            for (int i = 0; i < count; ++i)
-            {
-                const double x = i - mid;
-                sum += at[i];
-                slope += x * at[i];
-                norm += x * x;
-            }
-            const double bar = slope / norm;
-            if (bar < kShortestBar || bar > 240.0 / 50.0)
-                return;
-            const double origin = sum / count - mid * bar;
-            for (int i = 0; i < count; ++i)
-                if (std::abs (at[i] - origin - i * bar) > 0.02 * bar)
-                    return;
-            originSeconds = origin;
-            settledBpm = static_cast<float> (240.0 / bar);
-            settledR = coherenceAt (static_cast<float> (bar));
+            if (fitConsecutive (at, count, 0.02))
+                settledR = coherenceAt (static_cast<float> (240.0 / settledBpm));
         }
     }
 
@@ -148,7 +130,8 @@ public:
     {
         absPos += numSamples;
         // A sustained chord provides no new timing evidence. Expire the
-        // hypothesis, not the engine clock, after two bars (at most 12 s).
+        // hypothesis after two trusted bars. Without a trusted rate,
+        // keep the evidence for up to 12 s to avoid losing slow changes.
         if (lastChangeSeconds >= 0.0 && ageSeconds() > freshnessSeconds())
         {
             count = write = scan = 0;
@@ -210,6 +193,8 @@ public:
                     settledBpm = 0.0f;
                     settledR = bestR;
                 }
+                if (settledR < kPhaseConfidence)
+                    tryRecentBars();
                 break;
             }
         }
@@ -233,11 +218,12 @@ public:
     }
     double freshnessSeconds() const noexcept
     {
-        return settledBpm > 0 ? std::min (12.0, 480.0 / settledBpm) : 12.0;
+        // An untrusted fast subdivision must not erase the next slow bar.
+        return settledBpm > 0 && settledR >= kPhaseConfidence ? std::min (12.0, 480.0 / settledBpm) : 12.0;
     }
     bool phaseValid() const noexcept
     {
-        return settledBpm >= 50 && settledR >= 0.80f && count >= kEarlyChanges
+        return settledBpm >= 50 && settledR >= kPhaseConfidence && count >= kEarlyChanges
                && ageSeconds() <= freshnessSeconds();
     }
     /** Absolute quarter position, referred to the beginning of this callback. */
@@ -247,15 +233,71 @@ public:
     }
 
 private:
+    // The fitted line uses all dates so endpoint jitter cannot set the rate.
+    bool fitConsecutive (const double* dates, int n, double tolerance) noexcept
+    {
+        const double mid = 0.5 * (n - 1);
+        double sum = 0.0, slope = 0.0, norm = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double x = i - mid;
+            sum += dates[i];
+            slope += x * dates[i];
+            norm += x * x;
+        }
+        const double bar = slope / norm;
+        if (bar < kShortestBar || bar > 240.0 / 50.0)
+            return false;
+        const double origin = sum / n - mid * bar;
+        for (int i = 0; i < n; ++i)
+            if (std::abs (dates[i] - origin - i * bar) > tolerance * bar)
+                return false;
+        originSeconds = origin;
+        settledBpm = static_cast<float> (240.0 / bar);
+        return true;
+    }
+
+    // A weak passing note can spoil the full history. Only use the latest
+    // six prominent changes when they describe consecutive bars to within
+    // an eighth of a quarter. Dense runs are not evidence of bar length.
+    void tryRecentBars() noexcept
+    {
+        double dates[kEarlyChanges];
+        int n = 0;
+        for (int i = 0; i < std::min (count, kLeastChanges); ++i)
+        {
+            const int j = (write + kKeep - 1 - i) % kKeep;
+            if (w[j] <= 0.5f)
+                continue;
+            dates[kEarlyChanges - 1 - n] = at[j];
+            ++n;
+            if (n == kEarlyChanges)
+            {
+                // Weak events do not renew the two-bar lease.
+                const double elapsed = absPos / sampleRate - dates[n - 1];
+                const double meanBar = (dates[n - 1] - dates[0]) / (n - 1);
+                if (elapsed <= 2.0 * meanBar && fitConsecutive (dates, n, 1.0 / 32.0))
+                    settledR = coherenceAt (static_cast<float> (240.0 / settledBpm), dates, n);
+                return;
+            }
+        }
+    }
+
     float coherenceAt (float bar) const noexcept
+    {
+        return coherenceAt (bar, at, count, w);
+    }
+
+    static float coherenceAt (float bar, const double* dates, int n,
+                              const float* weights = nullptr) noexcept
     {
         if (bar <= 0.0f)
             return 0.0f;
         double re = 0.0, im = 0.0, sum = 0.0;
-        for (int k = 0; k < count; ++k)
+        for (int k = 0; k < n; ++k)
         {
-            const double ph = kTwoPi * at[k] / static_cast<double> (bar);
-            const double wk = static_cast<double> (w[k]);
+            const double ph = kTwoPi * dates[k] / static_cast<double> (bar);
+            const double wk = weights ? static_cast<double> (weights[k]) : 1.0;
             re += wk * std::cos (ph);
             im += wk * std::sin (ph);
             sum += wk;
@@ -281,6 +323,7 @@ private:
     static constexpr int   kEarlyChanges = 6;
     /** Irregular and skipped changes need the full period search. */
     static constexpr int   kLeastChanges = 8;
+    static constexpr float kPhaseConfidence = 0.80f;
     /** Below this the changes are not on a period at all. Measured: the cases
         that work sit at 0.89 and above, the human-timing case at 0.46, and the
         two that cannot work below 0.35. */

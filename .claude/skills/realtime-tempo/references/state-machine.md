@@ -2,6 +2,16 @@
 
 Moved verbatim from SKILL.md section 6 on 2026-10-07. Chronological log: newest entries are often at the top of a section, older ones further down; grep for the symbol you are touching. When you change a decision, update the entry that justified it.
 
+## Recent harmonic recovery (TODO174)
+
+Only after the full sweep fails phase confidence, check the last eight
+changes for six prominent consecutive bars. Weak extra events cannot renew
+the fit. Use the two-bar expiry only for trusted periods. A provisional
+fast subdivision otherwise deletes slow evidence between chord changes.
+The isolated 52 BPM probe now resolves at 51.093 s. All four live files
+remain trace-identical in both direct modes. This fallback does not correct
+a valid but mistaken neural estimate.
+
 ## Early harmonic entry (TODO173)
 
 Before the normal eight-change sweep, six consecutive changes can establish

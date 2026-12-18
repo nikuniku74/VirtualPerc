@@ -7224,6 +7224,38 @@ Passano harmonic-entry e state-timing. harmonic-audio mantiene gli stessi
 9 fallimenti, incluso il limite di ingresso entro otto quarti. Restano
 sostenuti, ambiguità di ottava e prova con strumenti reali e iPad.
 
+### 174. Recupero della pulsazione dopo passaggi armonici deboli 🟡 (2026-12-18)
+
+Quando la scansione completa ha coerenza sotto 0,80, il rilevatore cerca
+sei cambi marcati fra gli ultimi otto. Ogni data deve cadere entro 1/8
+di quarto dalla retta stimata. Le date deboli non prolungano la validità.
+Una suddivisione veloce ancora incerta non può cancellare la memoria prima
+del cambio lento successivo. Restano 12 s di memoria massima senza conferma.
+L'ipotesi è un cambio per battuta di quattro quarti. Restano invariati
+priorità della rete, esclusione altoparlante e controllo manuale.
+
+| Prova armonica isolata sul Mac | 173 | 174 |
+|---|---:|---:|
+| 52 BPM, prima fase valida | assente | 51,093 s a 51,877 BPM |
+| 168 BPM, prima fase valida | 16,427 s | 13,691 s |
+| 100 BPM senza pad, ingresso | 18,571 s | 18,571 s |
+| 100 BPM con pad, ingresso | assente | assente |
+| Fallimenti harmonic-audio | 9 | 8 |
+
+Controllo supplementare su 48 confronti del solo rilevatore, a 48 kHz,
+blocchi da 256, seed 917, durata 4 + floor(12 × 240/BPM) secondi.
+52/59/65/72/80/84/92/100/108/119/125/133/144/155/168/174 BPM, traccia
+musicale senza batteria con e senza pad, più sola batteria. Fase valida
+con velocità entro il 4% per 31,57 s aggiuntivi su 8 casi. Nessun blocco
+prima corretto perso, nessun nuovo blocco errato. Non è una misura dello
+scarto di fase. Scartata la ponderazione alla quarta delle intensità
+che in un caso sceglieva 156 invece di 52.
+
+VPTrack ONNX su quattro live, BRANO 48 kHz START +0,5 s e MIXER −12 dB.
+Le otto coppie di tracce di tempo e uscita sono identiche tra 172, 173
+e 174. Nessun miglioramento misurato sui live. Mancano verifica iPad,
+latenza acustica e banco storico completo.
+
 ## Standby
 
 Lavoro **non bloccante** se usi solo **PATTERN** (motore sintetico / `GrooveEngine`, switch LOOP spento). Il codice del ciclo Codex (tempo rapido, suddivisione congas, canceller, epoch/make-up, 156 BPM, test) è già nel tree; qui resta la **chiusura formale** e l'integrazione **loop registrati** (altro documento).

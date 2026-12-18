@@ -11879,6 +11879,36 @@ void vpRunHarmonicEntryTest (int& passed, int& failed)
     }
     std::printf ("harmonic-entry early fit and withdrawal %s\n", regular ? "PASS" : "FAIL");
     (regular ? passed : failed)++;
+    // After an irregular intro, two weak passing changes may be ignored.
+    // The same extra dates at full strength must prevent this recovery.
+    for (bool weak : { false, true })
+    {
+        probe.reset();
+        const double dates[] = { 0.2, 1.1, 2.8, 4.0, 7.0, 8.2, 10.0, 13.0,
+                                 14.2, 16.0, 19.0 };
+        int next = 0;
+        for (int pos = 0; pos < 48000 * 20; pos += 256)
+        {
+            if (next < 11 && dates[next] * 48000 < pos + 256)
+            {
+                const bool passing = next == 5 || next == 8;
+                probe.addChange (static_cast<int> (dates[next] * 48000) - pos,
+                                 weak && passing ? 0.25f : 1.0f);
+                ++next;
+            }
+            probe.process (256);
+        }
+        const float initial = probe.phaseValid() ? probe.bpm() : 0.0f;
+        bool ok = weak ? std::abs (initial - 80.0f) < 0.1f : ! probe.phaseValid();
+        // One more weak date must not extend the evidence beyond two bars.
+        probe.addChange (0, 0.25f);
+        for (int pos = 0; pos < 48000 * 6; pos += 256)
+            probe.process (256);
+        ok &= ! probe.phaseValid();
+        std::printf ("harmonic-entry passing changes weak=%d bpm=%.2f expired=%d %s\n",
+                     weak, initial, ! probe.phaseValid(), ok ? "PASS" : "FAIL");
+        (ok ? passed : failed)++;
+    }
     for (double sr : {44100.0,48000.0})
     for (bool speaker : {false,true})
         (vp::BeatTrackerTimingProbe::harmonicEntry(sr,speaker) ? passed : failed)++;
