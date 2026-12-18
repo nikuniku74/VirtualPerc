@@ -91,6 +91,15 @@ public:
 
     void setReferenceAveraging (bool direct) noexcept { averageReference = direct; }
 
+    /** A second instance only. The fast detector never sets this: its reading,
+        its dates and its state stay exactly as they are. When set, this copy
+        reads a two-second median of the chroma, so a held pad can move the
+        reserve tempo without touching bar votes. */
+    void setSlowMedian (bool enabled) noexcept { slowMedian = enabled; }
+
+    /** `prepare` has allocated the window. `reset` does not undo that. */
+    bool isPrepared() const noexcept { return ! ring.empty(); }
+
     void reset() noexcept
     {
         std::fill (ring.begin(), ring.end(), 0.0f);
@@ -117,6 +126,12 @@ public:
         histFilled = 0;
         for (auto& row : history)
             std::fill (row, row + 12, 0.0f);
+        for (auto& row : slowHist)
+            std::fill (row, row + 12, 0.0f);
+        slowWrite = slowFilled = 0;
+        slowEnergyWrite = slowEnergyFilled = 0;
+        slowSteady = 0.0f;
+        std::fill (slowEnergy, slowEnergy + kSteadyHops, 0.0f);
     }
 
     /** One block of the analysis signal. Returns how many harmonic changes were
@@ -237,11 +252,15 @@ public:
                         // Back by half a window, and by the median's own
                         // centre: a median over five hops describes the moment
                         // two hops ago, not the one that has just ended.
+                        const std::int64_t slowBack = slowMedian && slowFilled >= kSlowHops
+                            ? static_cast<std::int64_t> (kSlowHops / 2) * kHop * decimate
+                            : 0;
                         const std::int64_t at = changeStartedAt
                                                 - static_cast<std::int64_t> (
                                                       kWindow / 2 * decimate)
                                                 - static_cast<std::int64_t> (
-                                                      (kMedianHops / 2) * kHop * decimate);
+                                                      (kMedianHops / 2) * kHop * decimate)
+                                                - slowBack;
                         out[n].offset = static_cast<int> (at - blockStart);
                         out[n].strength = std::clamp (peakHeld / kFullChange, 0.0f, 1.0f);
                         ++n;
@@ -350,6 +369,13 @@ private:
     /** Windows the per-bin median runs over. Five hops is 215 ms: longer than
         any drum, shorter than any chord. */
     static constexpr int kMedianHops = 5;
+    /** About two seconds. A lead dies out of it; a chord held through the bar
+        stays. Only the reserve instance turns this on. */
+    static constexpr int kSlowHops = 48;
+    /** Median level over peak level. A pad sits near 0.5 and above;
+        articulated bass sits near 0.10. Checked every window, not latched. */
+    static constexpr int kSteadyHops = 32;
+    static constexpr float kSteadyPad = 0.40f;
     /** Per hop, so about fifteen seconds to turn over. */
     static constexpr float kShareRate = 0.003f;
 
@@ -407,6 +433,62 @@ private:
                     v[h] = history[static_cast<size_t> (h)][i];
                 std::sort (v, v + kMedianHops);
                 raw[i] = v[kMedianHops / 2];
+            }
+        }
+
+        // Reserve instance only. The fast detector leaves this false and does
+        // not touch the buffer, so its chroma is the short median above.
+        if (slowMedian)
+        {
+            for (int i = 0; i < 12; ++i)
+                slowHist[slowWrite][i] = raw[i];
+            slowWrite = slowWrite + 1 == kSlowHops ? 0 : slowWrite + 1;
+            if (slowFilled < kSlowHops)
+                ++slowFilled;
+            float energy = 0.0f;
+            for (int i = 0; i < 12; ++i)
+                energy += raw[i];
+            slowEnergy[slowEnergyWrite] = energy;
+            slowEnergyWrite = slowEnergyWrite + 1 == kSteadyHops ? 0 : slowEnergyWrite + 1;
+            if (slowEnergyFilled < kSteadyHops)
+                ++slowEnergyFilled;
+            slowSteady = 0.0f;
+            if (slowEnergyFilled >= kSteadyHops)
+            {
+                float levels[kSteadyHops];
+                float peak = 0.0f;
+                for (int h = 0; h < kSteadyHops; ++h)
+                {
+                    levels[h] = slowEnergy[h];
+                    peak = std::max (peak, levels[h]);
+                }
+                std::nth_element (levels, levels + kSteadyHops / 2, levels + kSteadyHops);
+                slowSteady = levels[kSteadyHops / 2] / (peak + 1.0e-6f);
+            }
+            // Nothing is published until the long median exists: before that
+            // this would be the fast detector's short median. A window that
+            // is not a pad is not a reading (usable is false, so the caller
+            // does not treat a zero move as evidence) and a hold in progress
+            // is dropped. The chord being compared against stays, frozen:
+            // clearing it adopted the change that caused the dip and the
+            // reserve went silent (7 dates, no tempo) or locked the half
+            // tempo for under a second at 119 and 125. Kept, the same gate
+            // is 120 s of pad tempo and no false tempo.
+            const bool slowReady = slowFilled >= kSlowHops && slowSteady >= kSteadyPad;
+            if (! slowReady)
+            {
+                usable = false;
+                heldHops = 0;
+                peakHeld = 0.0f;
+                return 0.0f;
+            }
+            for (int i = 0; i < 12; ++i)
+            {
+                float v[kSlowHops];
+                for (int h = 0; h < kSlowHops; ++h)
+                    v[h] = slowHist[h][i];
+                std::nth_element (v, v + kSlowHops / 2, v + kSlowHops);
+                raw[i] = v[kSlowHops / 2];
             }
         }
 
@@ -496,6 +578,12 @@ private:
     float shareWeight = 0.0f;
     float history[kMedianHops][12] {};
     int   histWrite = 0, histFilled = 0;
+    bool  slowMedian = false;
+    float slowHist[kSlowHops][12] {};
+    int   slowWrite = 0, slowFilled = 0;
+    float slowEnergy[kSteadyHops] {};
+    int   slowEnergyWrite = 0, slowEnergyFilled = 0;
+    float slowSteady = 0.0f;
     std::int64_t absPos = 0, changeStartedAt = 0;
 };
 

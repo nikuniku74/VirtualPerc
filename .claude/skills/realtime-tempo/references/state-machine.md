@@ -250,3 +250,29 @@ are restored to baseline. No faster entry is claimed.
 The final combination changes only motion proof and missing downbeat opinions:
 325/325 causal traces are byte-identical to 7cf0307, including entry and output.
 See verification.md / TODO157 for tests. Physical iPad listening remains.
+
+TODO176 (2026-12-18): direct-feed SEGUI can use a second HarmonicTempo
+when neither the network nor the short chroma reading has a tempo. A
+48-hop causal median suppresses passing notes over sustained chords;
+subtract its half-window from change dates. Never feed these dates to
+bar votes. A reader switch invalidates the beat index and serial baseline,
+not the clock. `--harmonic-entry` checks 14.55 s of clock within 4% on a
+36 s drum-free 100 BPM pad without a neural estimate. This cannot displace
+a valid but wrong neural tempo. See TODO175 for rejected entry policies.
+
+TODO177: `BassLevel` is a pre-entry octave hint, not a source of beat
+positions. Five regular alternating bass attacks four neural quarters
+apart can halve AUTO; one quarter apart can double it only with sustained
+energy in every gap. Do not act on an immature rising fit to halve it.
+Gate `canPlay` as well as `holdEntryForLevel`: the worker applies octave
+requests asynchronously, including while already FOLLOWING but waiting for
+the first quantized beat. Expire the wait in audio time even without a
+publication. Compared with 176, 12/60 renderSong clips recover ~527 s at
+the right tempo. No change on 18 independent synth clips or eight live
+traces. See TODO177 for limitations and rejected variants.
+
+TODO178: cancelling an unconfirmed bass hint must restore the last AUTO
+level in the tracker and in the worker request. Test the full timeout with
+a live input envelope and no publications. Silent input clears the hint
+after 1.5 s, masking failures in the 8 s timeout. A confirmed level survives
+clearing the history. All 102 paired runs match the incoming TODO177 traces.

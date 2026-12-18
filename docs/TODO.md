@@ -7256,6 +7256,112 @@ Le otto coppie di tracce di tempo e uscita sono identiche tra 172, 173
 e 174. Nessun miglioramento misurato sui live. Mancano verifica iPad,
 latenza acustica e banco storico completo.
 
+### 175. Ingresso fuori tempo su intro tonale 🔴 (2026-12-18)
+
+Tre prove sul primo audio di Una canzone (BRANO, 20,15 s a 118 prima
+dell'aggancio a 26,17). Nessuna è stata tenuta. Il confronto è `vp175.py
+cmp 174 <tag>` sui quattro live, BRANO e MIXER, più i controlli brevi.
+
+1. Il decoder adotta il pettine sul proprio periodo, griglia ancora
+   provvisoria (tag `new`). Una canzone BRANO: primo audio +29,81 s,
+   tempo corretto +3,64, uno −1,90, p90 +77,75 ms; i primi quarti udibili
+   vanno a −20/−14/+3/+6 ms. 1000 Giorni BRANO perde 0,52 di tempo corretto
+   e 4 battiti attivi. Il supplemento di Vivere a 44,1 kHz entra a 16,22 s
+   verso 129 BPM (prima 24,45 s). Mixer di Una canzone ed Everytime identici.
+
+2. Il primo ingresso diretto torna in ascolto se il pettine maturo non è
+   un'ottava del decoder (tag `hold`). Gli altri brani pieni restano
+   identici. Una canzone BRANO: primo audio +11,84 s, tempo corretto +5,85,
+   uno −2,36, p90 +31,6 ms, primi quarti circa −230 ms. MIXER: uno −15,95,
+   p90 +20,4 ms, 9 battiti attivi persi.
+
+3. Solo la guardia dell'audio vero, senza toccare clock, decoder o segnale
+   nominale (tag `guard`). Sette tracce piene identiche. Una canzone BRANO:
+   primo audio 20,15 → 49,27 s, −5,95 s fuori tempo, −1,10 s nel tempo
+   (26,1–27,2 s), dopo 50 s il tempo buono è identico, primi quarti
+   −6/−19/−3/−7 ms. Tempo corretto, uno e p90 nominali invariati. Scartata:
+   29 s di attesa per un solo titolo.
+
+### 176. Pulsazione da accordi sostenuti senza batteria 🟡 (2026-12-18)
+
+Su ingresso diretto in SEGUI, se manca un tempo neurale e la lettura
+armonica breve non è valida, una seconda lettura cerca gli accordi sotto
+le note di passaggio. Mediana causale su 48 finestre, data riportata al
+centro della finestra; nessun voto aggiuntivo sull'uno. Scartata la
+sostituzione del flusso breve: accodava cambi vecchi anche per il conteggio.
+
+| Prova sintetica a 48 kHz, blocchi da 256 | 174 | 176 |
+|---|---:|---:|
+| Stima valida entro ±4% sui pad a 52/59/65/72/80/84/92/100 BPM | 0 s | 120,15 s totali |
+| Clock entro ±4% con riserva selezionata, pad 100 BPM, 36 s, seed 42 | assente | 14,55 s |
+| Accordo fermo, 24 s | nessun tempo | nessun tempo |
+
+Prima riga: protocollo isolato di 174, seed 917, 48 casi, priorità alla
+lettura breve valida. Nessun intervallo corretto perso né nuovo errore di
+velocità misurato. Non è una misura della fase o di audio emesso. Seconda
+riga: `VPTests --harmonic-entry`, tracker senza rete. La riserva non
+corregge una rete che propone già un BPM errato. Restano le prove strette
+`--harmonic-audio` (8 FAIL come in 174) e l'ascolto su iPad.
+VPTrack Release ONNX, 174 → 176: 8/8 tracce complete identiche sui quattro
+live di 172 in BRANO e MIXER. Nessun anticipo misurato su questi brani.
+Banco storico completo non disponibile su questo Mac.
+
+### 177. Ottava AUTO prima dell'ingresso: accenti del basso 🟡 (2026-12-18)
+
+`BassLevel` cerca cinque attacchi regolari con accenti alternati. Se il
+basso scandisce quattro quarti della rete propone metà tempo; se ne scandisce
+uno e resta presente in tutti gli intervalli propone il doppio. Solo AUTO
+su ingresso diretto prima di suonare, mai TAP, FISSO o START SUBITO.
+Non si cambia fase su un attacco. Prima del primo colpo si aspetta che il
+worker misuri il livello richiesto (attesa massima 8 s).
+
+VPTrack Release ONNX, BRANO, `VP_OFFLINE_PACING=1`, `--audibility` e
+`--pulses`. Secondi attivi con velocità dalla fase entro ±4% dalla griglia
+sintetica. Totali arrotondati, non una misura dello scarto di fase.
+
+| Banco | 176 | 177 | Clip migliorate |
+|---|---:|---:|---:|
+| renderSong 48 kHz, 60 s, seed 1601/2753, 72/120/168 | 455 s | 730 s | 6/18 |
+| renderSong 60 s, seed 6281, altri 14 tempi da 58 a 164 | 1280 s | 1532 s | 6/42 |
+| Sintesi indipendente piano/chitarra 44,1/48 kHz, 42 s | 257 s | 257 s | 0/18 |
+| Quattro live di 172 in BRANO e MIXER | riferimento | 8/8 tracce identiche | 0/8 |
+
+Nessuna clip perde secondi corretti. I guadagni sono limitati al basso
+alternato senza batteria. I mix lenti possono ancora andare al doppio.
+Le 27 clip già corrette sul secondo banco hanno fase mediana e p90 invariati.
+Il secondo banco è servito anche a correggere una regressione a 76 BPM,
+quindi non è una validazione cieca. Nessun beneficio dimostrato sui live.
+
+Scartati: sostituzione armonica non d'ottava e attesa del quarto cambio
+(nessun recupero); mediana del sostegno fra gli attacchi (falso doppio
+sul mix a 72); dimezzamento mentre la copertura della rete cresce (76).
+`--state-timing` verifica anche scadenza e conferma asincrona. Restano
+ascolto e verifica di carico su iPad.
+
+### 178. Revisione dell'attesa AUTO per gli accenti del basso 🟡
+
+Se la richiesta di cambio d'ottava scade senza conferma, il tracker
+ripristina anche la richiesta al worker. Prima si apriva l'ingresso ma
+il worker poteva ancora applicare l'ottava scaduta. STOP prima della
+conferma ripristina anche un livello precedente diverso da zero. Una
+conferma valida e la scelta manuale restano prioritarie.
+
+La prova precedente usava silenzio in manuale. Poteva superare il test
+grazie al riposo di 1,5 s senza arrivare alla scadenza di 8 s. Ora verifica
+AUTO con ingresso attivo simulato, senza pubblicazioni, a 48 kHz con
+blocchi da 64, 256 e 1024. Controlla sia il tracker sia il valore richiesto
+al worker, prima della scadenza e al blocco successivo.
+
+| VPTrack Release ONNX, confronto con 177 | Coppie di tracce identiche |
+|---|---:|
+| Quattro live BRANO e MIXER e sedici ingressi brevi | 24/24 |
+| Due banchi renderSong | 60/60 |
+| Piano e chitarra indipendenti | 18/18 |
+
+Otto gruppi mirati superati sul Mac. Restano 8 fallimenti harmonic-audio.
+Nessun anticipo o miglioramento di fase misurato su queste tracce.
+Da verificare su iPad con ingresso diretto e band senza click.
+
 ## Standby
 
 Lavoro **non bloccante** se usi solo **PATTERN** (motore sintetico / `GrooveEngine`, switch LOOP spento). Il codice del ciclo Codex (tempo rapido, suddivisione congas, canceller, epoch/make-up, 156 BPM, test) è già nel tree; qui resta la **chiusura formale** e l'integrazione **loop registrati** (altro documento).

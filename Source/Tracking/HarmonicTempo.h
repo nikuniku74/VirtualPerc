@@ -74,7 +74,12 @@ public:
     {
         sampleRate = sr > 1.0 ? sr : 48000.0;
         reset();
+        prepared = true;
     }
+
+    /** `reset` clears the estimate and keeps this. An unprepared instance
+        must not be asked to advance time. */
+    bool isPrepared() const noexcept { return prepared; }
 
     void reset() noexcept
     {
@@ -331,6 +336,7 @@ private:
     static constexpr float kCloseEnough = 0.95f;
 
     double sampleRate = 48000.0;
+    bool prepared = false;
     double at[kKeep] {};
     float  w[kKeep] {};
     int    count = 0;

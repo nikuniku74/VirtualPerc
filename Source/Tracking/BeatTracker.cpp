@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace vp
 {
@@ -250,6 +251,10 @@ void BeatTracker::prepare (double sr) noexcept
     halfBarStreak = 0;
     follower.prepare (sampleRate);
     harmonicTempo.prepare (sampleRate);
+    harmonicReserve.prepare (sampleRate);
+    harmonicFloor.prepare (sampleRate);
+    harmonicFloor.setSlowMedian (true);
+    bassLevel.prepare (sampleRate);
     neural.start (sampleRate);
     reset();
 }
@@ -265,8 +270,13 @@ void BeatTracker::reset() noexcept
     transitionConsumer.reset();
     follower.reset();
     harmonicTempo.reset();
+    harmonicReserve.reset();
+    harmonicFloor.reset();
+    harmonicFloor.setSlowMedian (true);
     harmonicSourceActive = false;
     harmonicBeatIndex = -1;
+    harmonicReader = 0;
+    reserveListening = false;
     harmonicBeatSerial = 0;
     noNetworkTempoSamples = 0;
     evidence.reset();
@@ -320,6 +330,7 @@ void BeatTracker::reset() noexcept
     resyncGridArmed = false;
     waitForSongBeat = false;
     armed = false;
+    clearBassHint();
     autoOctave = octaveAuto ? 0 : userOctave;
     autoWant = autoOctave;
     autoHoldSamples = 0;
@@ -363,6 +374,11 @@ void BeatTracker::setTempoFollow (bool on) noexcept
         tapHold = false;
         tapAligned = false;
     }
+    else
+        resetHarmonicListening();
+    // FISSO listens to nothing, and coming back to SEGUI must not inherit
+    // attacks heard under the other mode.
+    clearBassHint();
     tempoFollow = on;
 }
 
@@ -411,6 +427,7 @@ void BeatTracker::start() noexcept
 
 void BeatTracker::stop() noexcept
 {
+    resetHarmonicListening();
     armed = false;
     stablePulse = {};
     lineLockSamples = 0;
@@ -421,6 +438,7 @@ void BeatTracker::stop() noexcept
     if (hadPlayed)
         needsResync = true;
     hadPlayed = false;
+    clearBassHint();
     halfLevel = {};
     waitForSongBeat = false;
     barTrustEstablished = false;
@@ -562,6 +580,8 @@ void BeatTracker::tap (double timeSeconds) noexcept
     }
 
     tapEstablished = true;
+    clearBassHint();
+    resetHarmonicListening();
     // Somebody tapped, so somebody is playing. That does not stop being true
     // when they switch back to SEGUI and the tap stops owning the tempo.
     sawInputStart = true;
@@ -711,7 +731,12 @@ void BeatTracker::holdBarDecision() noexcept
 
 void BeatTracker::setTempoOctave (int octaves) noexcept
 {
-    userOctave = octaves < -1 ? -1 : (octaves > 1 ? 1 : octaves);
+    const int next = octaves < -1 ? -1 : (octaves > 1 ? 1 : octaves);
+    // The engine republishes the current choice every block. Clearing on
+    // that would throw the attacks away before five of them exist.
+    if (next != userOctave)
+        clearBassHint();
+    userOctave = next;
     if (! octaveAuto)
         neural.setUserOctave (userOctave, true);
 }
@@ -729,7 +754,23 @@ void BeatTracker::setTempoOctaveAuto (bool on) noexcept
     autoOctave = userOctave;
     autoWant = userOctave;
     autoHoldSamples = 0;
+    clearBassHint();
     neural.setUserOctave (octaveAuto ? autoOctave : userOctave, ! octaveAuto);
+}
+
+void BeatTracker::requestBassLevel (int want, float nnBpm, float shifted) noexcept
+{
+    bassPreviousOctave = autoOctave;
+    autoOctave = want;
+    autoWant = want;
+    autoHoldSamples = 0;
+    bassLevelHold = true;
+    bassLevelAcked = false;
+    bassFromBpm = nnBpm;
+    bassExpectBpm = shifted;
+    bassAckSeq = neural.publicationSequence();
+    bassAckSamples = 0;
+    neural.setUserOctave (autoOctave);
 }
 
 bool BeatTracker::holdEntryForLevel (int numSamples) noexcept
@@ -737,6 +778,15 @@ bool BeatTracker::holdEntryForLevel (int numSamples) noexcept
     // Only the first entry of a song, only when AUTO owns the level, and not
     // for a tempo somebody gave the app (the entry exemptions above).
     if (hadPlayed || ! octaveAuto || ! tempoFollow || entryConfExempt)
+        return false;
+    // setUserOctave runs on the worker. This only gates the step into
+    // FOLLOWING. Quantize after that is guarded on canPlay, and the wait
+    // itself is counted in process, including blocks with no hypothesis.
+    if (bassLevelHold && ! bassLevelAcked)
+        return true;
+    // A confirmed halve. The half-beat contrast of that grid is high
+    // precisely because the network counted the bass notes as beats.
+    if (bassLevelHold && bassLevelAcked && autoOctave < 0)
         return false;
     const bool canDouble = autoOctave < 1 && heldBpm * 2.0f <= kOctaveTooFast;
     // Waiting only helps when the answer can still change: a level AUTO may
@@ -786,6 +836,12 @@ void BeatTracker::updateAutoOctave (float bpm, bool periodic, int numSamples,
         autoHoldSamples = 0;
         return;
     }
+
+    // A bass decision is the level for this entry. The fast/slow bounds must
+    // not take it back: after a double, 84 becomes 168 and the bound would
+    // halve it again on the next blocks.
+    if (bassLevelHold)
+        return;
 
     // The reading already carries whatever shift is in force, so a level too
     // fast is answered by going one below the shift now applied, not one below
@@ -1347,9 +1403,48 @@ void BeatTracker::updateKickTrust (float phaseErr) noexcept
         kickTrusted = false;
 }
 
+void BeatTracker::resetHarmonicReserve() noexcept
+{
+    // The fast reader is left as it is. Dropping the reserve must not move
+    // the clock: a rate change is not a new grid.
+    if (harmonicReader == 2)
+    {
+        seenSerials = false;
+        harmonicBeatIndex = -1;
+        evidence.restart();
+        follower.cancelPhaseRecovery();
+        harmonicSourceActive = false;
+        harmonicReader = 0;
+    }
+    harmonicReserve.reset();
+    harmonicFloor.reset();
+    harmonicFloor.setSlowMedian (true);
+    reserveListening = false;
+}
+
+void BeatTracker::resetHarmonicListening() noexcept
+{
+    if (harmonicReader != 0)
+    {
+        seenSerials = false;
+        harmonicBeatIndex = -1;
+        evidence.restart();
+        follower.cancelPhaseRecovery();
+    }
+    harmonicTempo.reset();
+    harmonicReserve.reset();
+    harmonicFloor.reset();
+    harmonicFloor.setSlowMedian (true);
+    harmonicSourceActive = false;
+    harmonicReader = 0;
+    reserveListening = false;
+}
+
 bool BeatTracker::selectHarmonicSource (BeatHypothesis& hyp, bool haveHyp, int numSamples) noexcept
 {
     harmonicTempo.process (numSamples);
+    if (harmonicReserve.isPrepared())
+        harmonicReserve.process (numSamples);
     const bool neuralHasTempo = haveHyp && hyp.valid && hyp.bpm >= 50.0f;
     noNetworkTempoSamples = neuralHasTempo ? 0 : std::min (
         noNetworkTempoSamples + numSamples, static_cast<int> (sampleRate * 30));
@@ -1362,31 +1457,42 @@ bool BeatTracker::selectHarmonicSource (BeatHypothesis& hyp, bool haveHyp, int n
     // valid at 17.317 s while the share peaked at 0.313. Tonal share still
     // protects the separate bar-vote path; source acquisition is protected by
     // phase coherence itself and by immediate priority for any neural tempo.
-    const bool selected = !neuralHasTempo && eligible && !speakerFollow && tempoFollow
+    const bool primary = !neuralHasTempo && eligible && !speakerFollow && tempoFollow
         && !tapEstablished && harmonicTempo.phaseValid();
-    if (selected != harmonicSourceActive)
+    // The slow median is a reserve for a direct feed with no drums. It does
+    // not vote on the bar, and it stays quiet while the fast estimate or the
+    // network already has a tempo.
+    const bool reserve = !primary && !neuralHasTempo && eligible && !speakerFollow && tempoFollow
+        && !tapEstablished && harmonicReserve.phaseValid();
+    const int reader = primary ? 1 : reserve ? 2 : 0;
+    // Fast and reserve do not share a beat index or a serial baseline. The
+    // first block of a new reader is adopted, not counted as beats crossed,
+    // and the clock is not restarted.
+    if (reader != harmonicReader)
     {
         seenSerials = false;
         evidence.restart();
         follower.cancelPhaseRecovery();
         harmonicBeatIndex = -1;
     }
-    harmonicSourceActive = selected;
-    if (!selected) return haveHyp;
+    harmonicReader = reader;
+    harmonicSourceActive = reader != 0;
+    if (reader == 0) return haveHyp;
 
-    const double position = harmonicTempo.beatPosition (numSamples);
+    HarmonicTempo& source = primary ? harmonicTempo : harmonicReserve;
+    const double position = source.beatPosition (numSamples);
     const auto index = static_cast<int64_t> (std::floor (position));
     if (harmonicBeatIndex >= 0 && index > harmonicBeatIndex)
         ++harmonicBeatSerial;
     harmonicBeatIndex = index;
     hyp = {};
     hyp.valid = true;
-    hyp.bpm = harmonicTempo.bpm();
+    hyp.bpm = source.bpm();
     hyp.periodSec = 60.0f / hyp.bpm;
     hyp.beatPhase = static_cast<float> (position - std::floor (position));
     const double barBeats = static_cast<double> (follower.getBeatsPerBar());
     hyp.barPhase = static_cast<float> (position / barBeats - std::floor (position / barBeats));
-    hyp.confidence = 0.65f * harmonicTempo.coherence();
+    hyp.confidence = 0.65f * source.coherence();
     hyp.beatSerial = harmonicBeatSerial;
     // Predicted quarters are not fresh observed attacks: they must not arm
     // rapid recovery or masquerade as neural downbeat votes.
@@ -1404,6 +1510,16 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     if (mono != nullptr && numSamples > 0)
         neural.feed (mono, numSamples);
 
+    // Bass attacks are collected from the first sample, before the network
+    // has a tempo. Only while AUTO can still choose, and never for a part
+    // that is already playing, a manual level, FISSO, a tap or a speaker.
+    const bool collectBass = octaveAuto && tempoFollow && ! speakerFollow
+                          && ! tapEstablished && ! startImmediately
+                          && ! sounding && ! hadPlayed
+                          && mono != nullptr && numSamples > 0;
+    if (collectBass)
+        bassLevel.process (mono, numSamples);
+
     float blockPeak = 0.0f;
     if (mono != nullptr)
     {
@@ -1418,6 +1534,24 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     else
         inputPeakEnv += (blockPeak - inputPeakEnv) * release;
     const bool loudEnough = inputPeakEnv > (speakerFollow ? 0.0010f : 0.0020f);
+    // A rest longer than a bass-note gap. The five attacks from the phrase
+    // that ended must not still choose the level when the next one starts,
+    // and the entry lock must not keep AUTO off across that rest.
+    if (! loudEnough)
+    {
+        const int cap = static_cast<int> (std::min (sampleRate * 2.0,
+                                                    static_cast<double> (std::numeric_limits<int>::max() / 4)));
+        if (bassQuietSamples < cap)
+        {
+            const int room = cap - bassQuietSamples;
+            bassQuietSamples += numSamples < room ? numSamples : room;
+        }
+    }
+    else
+        bassQuietSamples = 0;
+    if (bassQuietSamples > static_cast<int> (sampleRate * 1.5)
+        && (bassLevelHold || bassLevel.storedOnsets() > 0))
+        clearBassHint();
     BeatHypothesis hyp;
     // FISSO listens to nothing (the listener's call, 2026-10-23): no network
     // or harmony hypothesis reaches the clock, so no phase pull, no snap, no
@@ -1427,11 +1561,91 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     // are gated on tempoFollow already.
     const bool neuralHaveHyp = tempoFollow && neural.tryLoad (hyp);
     const bool modelUnavailable = neural.modelFailed();
+    const bool neuralHasTempo = neuralHaveHyp && hyp.valid && hyp.bpm >= 50.0f;
+    const bool ownsTempo = (tapEstablished && heldBpm > 50.0f)
+                            || (! tempoFollow && heldBpm > 50.0f);
+    // Second Goertzel only while the reserve can still be selected. The
+    // fixtures never prepare this instance. Leaving the listening state
+    // resets it once, not on every later block.
+    const bool feedReserve = harmonicFloor.isPrepared() && harmonicReserve.isPrepared()
+                             && tempoFollow && ! speakerFollow && ! tapEstablished && ! ownsTempo
+                             && ! neuralHasTempo && ! modelUnavailable
+                             && mono != nullptr && numSamples > 0;
+    if (feedReserve)
+    {
+        HarmonicChange::Change ev[HarmonicChange::kMaxChanges];
+        const int got = harmonicFloor.process (mono, numSamples, ev, HarmonicChange::kMaxChanges);
+        for (int i = 0; i < got; ++i)
+            harmonicReserve.addChange (ev[i].offset, ev[i].strength);
+        reserveListening = true;
+    }
+    else if (reserveListening)
+        resetHarmonicReserve();
     const bool haveHyp = tempoFollow && ! modelUnavailable
                          && selectHarmonicSource (hyp, neuralHaveHyp, numSamples);
     const float nnBpm = (haveHyp && hyp.valid) ? hyp.bpm : 0.0f;
     const float nnConf = haveHyp ? hyp.confidence : 0.0f;
     const bool periodic = haveHyp && hyp.valid && nnBpm >= 50.0f;
+    if (bassLevelHold && ! bassLevelAcked)
+    {
+        // Audio time, not "blocks that happened to carry a hypothesis".
+        // A gap with no publication must still spend the wait.
+        const int add = std::max (0, numSamples);
+        if (bassAckSamples > std::numeric_limits<int>::max() - add)
+            bassAckSamples = std::numeric_limits<int>::max();
+        else
+            bassAckSamples += add;
+        if (bassAckSamples > static_cast<int> (sampleRate * kHalfLevelWaitSec))
+            clearBassHint();
+        else if (haveHyp && hyp.valid && ! harmonicSourceActive
+                 && neural.publicationSequence() != bassAckSeq)
+        {
+            // Harmony is not the worker answering setUserOctave.
+            const auto ack = classifyBassAck (nnBpm, bassExpectBpm, bassFromBpm,
+                                               hyp.fitCoverage, kHalfLevelSteady);
+            if (ack == BassAck::confirmed)
+                bassLevelAcked = true;
+            else if (ack == BassAck::moved)
+                bassLevelHold = false;
+        }
+    }
+    bool bpmJumped = false;
+    if (periodic)
+    {
+        if (bassSteadyBpm > 1.0f
+            && std::fabs (std::log2 (nnBpm / bassSteadyBpm)) > kHalfLevelSteady)
+            bpmJumped = true;
+        bassSteadyBpm = nnBpm;
+    }
+    // Only while a bass hint can still be applied. Maturing the fit after
+    // FOLLOWING makes a grid that opened under the part look old enough
+    // the moment collection starts again.
+    if (collectBass && periodic)
+    {
+        // A coverage that is still stepping has not named a level. One
+        // second is the smoothing already used so a single reading cannot
+        // close a level wait. 76 nopad's fit climbed 0.67, 0.71, 0.75 and
+        // then became 76; a halve on the way locked 81.
+        // Only a rising coverage restarts the clock. A full fit that later
+        // sheds a little is still the same level; 58 nopad drops 1.00 to
+        // 0.86 at the moment the halve is due.
+        const float coverage = hyp.fitCoverage;
+        if (coverage <= 0.0f)
+        {
+            bassFitSamples = 0;
+            bassFitCoverage = 0.0f;
+        }
+        else if (coverage > bassFitCoverage + 0.02f)
+        {
+            bassFitSamples = std::max (0, numSamples);
+            bassFitCoverage = coverage;
+        }
+        else if (bassFitSamples < std::numeric_limits<int>::max() / 4)
+        {
+            bassFitSamples += std::max (0, numSamples);
+            bassFitCoverage = coverage;
+        }
+    }
 
     // How well the analysis is fitting, against how well it has been fitting on
     // this song. Nothing downstream of this touches the tempo - see the note on
@@ -1895,6 +2109,33 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
         }
         waitForSongBeat = true;
         needsResync = false;
+    }
+
+    // Five bass attacks are enough. Applying on that block, rather than after
+    // the 2.5 s range hold, is what fits before an entry that would otherwise
+    // lock the doubled grid (72 nopad: the fifth attack is near 6.7 s and the
+    // part enters near 9 s).
+    if (collectBass && periodic && ! harmonicSourceActive && ! bassLevelHold)
+    {
+        const int dir = bassLevel.suggest (nnBpm);
+        const float shifted = dir < 0 ? nnBpm * 0.5f : nnBpm * 2.0f;
+        const int want = std::clamp (autoOctave + dir, -1, 1);
+        // Same floor as the range rule. The ceiling is that bound plus the
+        // fraction by which a half-reading of a tempo sitting on it comes
+        // out high (84.3 -> 168.7). 215 is not the bound.
+        // A halve of a tempo the worker has not measured is a number still
+        // in transit: 76 nopad sat on 163 with an empty fit, the halve
+        // locked 81, and the real 76 arrived late and out of phase.
+        // A step of nnBpm, or a transition already open, is the same refusal.
+        const bool halveUnmeasured = dir < 0
+            && bassFitSamples <= static_cast<int> (sampleRate * kHalfLevelSmoothSec);
+        const bool octaveMoving = bpmJumped
+            || hyp.transitionState != TempoTransitionState::stable;
+        if (dir != 0 && want != autoOctave && ! halveUnmeasured && ! octaveMoving
+            && shifted >= kOctaveTooSlow && shifted <= kOctaveTooFast * 1.02f)
+        {
+            requestBassLevel (want, nnBpm, shifted);
+        }
     }
 
     if (octaveAuto && tempoFollow && !harmonicSourceActive)
@@ -2387,8 +2628,14 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     const bool alreadyPlaying = armed && periodic && (heardMusic || lineLocked || startImmediately);
     const bool inputIsLive = sawInputStart || alreadyPlaying
                              || tapEstablished || ! tempoFollow;
+    // Pending bass ack is part of canPlay itself. holdEntryForLevel only
+    // runs before FOLLOWING; once that state is reached, waitForQuantize is
+    // what still keeps the part out, and it must not be consumed while the
+    // worker has not measured the requested level.
+    const bool bassEntryPending = bassLevelHold && ! bassLevelAcked;
     const bool canPlay = armed
                       && inputIsLive
+                      && ! bassEntryPending
                       && (currentState == TrackingState::following
                           || currentState == TrackingState::lowConfidence
                           || currentState == TrackingState::recovering);
@@ -2462,7 +2709,13 @@ BeatTracker::Output BeatTracker::process (const float* mono, int numSamples) noe
     neural.setSounding (sounding);
     neural.releaseFed();
     if (sounding)
+    {
         hadPlayed = true;
+        // The choice has been used for this entry. While the part plays,
+        // updateAutoOctave already refuses to move. Keeping the lock after
+        // that would disable AUTO on the next stand-down.
+        bassLevelHold = false;
+    }
     out.tapLocked = tapHold;
     out.tempoOwned = tempoOwned;
     out.aiOnnx = neural.usingOnnx();

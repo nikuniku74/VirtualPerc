@@ -3,6 +3,8 @@
 #include "AI/BeatHypothesis.h"
 #include "AI/NeuralBeatTracker.h"
 #include "AI/IBeatModel.h"
+#include "Tracking/BassLevel.h"
+#include "Tracking/HarmonicChange.h"
 #include "Tracking/HarmonicTempo.h"
 #include "Tracking/PhaseTrust.h"
 #include "Tracking/TempoFollower.h"
@@ -90,14 +92,26 @@ public:
     void setFollowStrength (FollowStrength s) noexcept;
     void setSubdivisionOverride (Subdivision s) noexcept;
     /** START SUBITO: the listener takes responsibility for entry - no proof
-        that somebody is playing, no wait for the comb. See EngineSettings. */
-    void setStartImmediately (bool on) noexcept { startImmediately = on; }
+        that somebody is playing, no wait for the comb. See EngineSettings.
+        The part is heard at once, so a bass octave move here would be a
+        change under that part. */
+    void setStartImmediately (bool on) noexcept
+    {
+        if (on && ! startImmediately)
+            clearBassHint();
+        startImmediately = on;
+    }
     void setSpeakerFollow (bool on) noexcept
     {
         if (speakerFollow != on)
         {
             glideRebuiltGrid = false;
             lineLockSamples = 0;
+            if (on)
+            {
+                resetHarmonicListening();
+                clearBassHint();
+            }
         }
         speakerFollow = on;
         neural.setLineFeed (! on);
@@ -253,9 +267,7 @@ public:
                 tapHold = false;
                 tapAligned = false;
                 tapEstablished = false;
-                harmonicTempo.reset();
-            harmonicSourceActive = false;
-            harmonicBeatIndex = -1;
+                resetHarmonicListening();
             noNetworkTempoSamples = 0;
             // A new source earns its own level check before its first entry.
             halfLevel = {};
@@ -272,6 +284,9 @@ public:
             // is an arrangement entrance in the same song: resetting AUTO
             // there would change the pulse density under a playing part even
             // though the worker deliberately retains its comb and model.
+            // A new source's bass has not been heard, including an arrangement
+            // entrance that keeps the octave. Old attacks must not vote on it.
+            clearBassHint();
             if (! preserveComb && octaveAuto && autoOctave != 0)
             {
                 autoOctave = 0;
@@ -567,6 +582,31 @@ private:
     void updateAutoOctave (float bpm, bool periodic, int numSamples,
                            bool metricalHintValid, int metricalHint) noexcept;
     void holdBarDecision() noexcept;
+    void requestBassLevel (int want, float nnBpm, float shifted) noexcept;
+    /** Cancel an unconfirmed worker request. A confirmed level belongs to
+        the clock and survives clearing the attack history. */
+    void clearBassHint() noexcept
+    {
+        if (bassLevelHold && ! bassLevelAcked && octaveAuto)
+        {
+            // Merely lifting the entry gate leaves a delayed worker free to
+            // apply the stale octave after the first note has already sounded.
+            autoOctave = autoWant = bassPreviousOctave;
+            autoHoldSamples = 0;
+            neural.setUserOctave (autoOctave);
+        }
+        bassLevel.reset();
+        bassLevelHold = false;
+        bassLevelAcked = false;
+        bassExpectBpm = 0.0f;
+        bassFromBpm = 0.0f;
+        bassAckSeq = 0;
+        bassAckSamples = 0;
+        bassQuietSamples = 0;
+        bassSteadyBpm = 0.0f;
+        bassFitSamples = 0;
+        bassFitCoverage = 0.0f;
+    }
 
     void updateKickTrust (float phaseErr) noexcept;
 
@@ -574,9 +614,21 @@ private:
     TempoFollower     follower;
     EvidenceTrust     evidence;
     HarmonicTempo     harmonicTempo;
+    /** Slow-median changes only. Never a bar vote. Used on a direct feed when
+        the fast harmonic estimate is not valid and the network has no tempo. */
+    HarmonicChange    harmonicFloor;
+    HarmonicTempo     harmonicReserve;
     bool harmonicSourceActive = false;
+    /** 0 none, 1 fast harmonic, 2 slow reserve. A change of reader rebaselines
+        serials and the beat index; it does not reset the clock. */
+    int harmonicReader = 0;
+    /** True only while the reserve chromagram is being fed. Cleared by the
+        single reset that stops it. */
+    bool reserveListening = false;
     int64_t harmonicBeatIndex = -1;
     uint32_t harmonicBeatSerial = 0;
+    void resetHarmonicReserve() noexcept;
+    void resetHarmonicListening() noexcept;
     bool selectHarmonicSource (BeatHypothesis& hyp, bool haveHyp, int numSamples) noexcept;
     int               noNetworkTempoSamples = 0;
 
@@ -680,6 +732,23 @@ private:
     int  autoOctave = 0;
     int  autoWant = 0;
     int  autoHoldSamples = 0;
+    /** Bass evidence has chosen the level for this entry and the range rule
+        must not take it back before the part plays. Cleared once the part
+        is in, and on silence, STOP, a manual level, FISSO, tap, speaker or
+        a new source — it must not disable AUTO after that. */
+    bool bassLevelHold = false;
+    /** Worker has republished a measured tempo at the requested level. */
+    bool bassLevelAcked = false;
+    int bassPreviousOctave = 0;
+    float bassExpectBpm = 0.0f;
+    float bassFromBpm = 0.0f;
+    uint32_t bassAckSeq = 0;
+    int bassAckSamples = 0;
+    int bassQuietSamples = 0;
+    float bassSteadyBpm = 0.0f;
+    int bassFitSamples = 0;
+    float bassFitCoverage = 0.0f;
+    BassLevel bassLevel;
     /** The grid serial on which holdSoundingLevel last moved the level: the
         worker has not applied that shift until a later serial arrives. */
     uint32_t levelHoldSerial = 0;

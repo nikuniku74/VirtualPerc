@@ -19,6 +19,7 @@
 #include "Platform/NativeAudioBridge.h"
 #include "Stretch/StretchFactor.h"
 #include "Stretch/TimeStretchEngine.h"
+#include "Tracking/BassLevel.h"
 #include "Tracking/HarmonicChange.h"
 #include "Tracking/KickOnsetDetector.h"
 #include "Tracking/PhaseTrust.h"
@@ -31,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -3340,6 +3342,8 @@ void vpRunPublicationTests (int& passed, int& failed)
     }
 
 }
+
+static void bassEnvelopeOctave (int& passed, int& failed);
 
 void vpRunAiBeatTests (int& passed, int& failed)
 {
@@ -9660,6 +9664,7 @@ void vpRunAiBeatTests (int& passed, int& failed)
                 "and the tempo survives it");
     }
 #endif
+    bassEnvelopeOctave (passed, failed);
 }
 
 /** Where the chords change, and whether the engine puts the one there. Also
@@ -10660,6 +10665,8 @@ struct EngineAudioProbe
 
 struct BeatTrackerTimingProbe
 {
+    static void testBassAckTimeout (int& passed, int& failed);
+
     static bool productionModelFailure()
     {
         struct Network final : IBeatModel
@@ -11412,6 +11419,90 @@ struct BeatTrackerTimingProbe
         }
         return ok;
     }
+    // Separate from the 4.8 s / 25 ms gates. Actual pad audio, direct feed.
+    // The fast detector stays unresolved; the slow-median reserve must name
+    // the tempo. A held chord must not.
+    static bool harmonicPadReserve()
+    {
+        constexpr double sr = 48000, seconds = 36, bpm = 100;
+        constexpr int block = 256;
+        auto arm = [&] (BeatTracker& t)
+        {
+            t.sampleRate = sr;
+            t.follower.prepare (sr);
+            t.harmonicTempo.prepare (sr);
+            t.harmonicReserve.prepare (sr);
+            t.harmonicFloor.prepare (sr);
+            t.harmonicFloor.setSlowMedian (true);
+            t.reset();
+            t.setSpeakerFollow (false);
+            t.setSourceAudible (true);
+            t.start();
+        };
+        probe::SongOptions opt;
+        opt.bpm = bpm; opt.sustained = true; opt.breakdown = false;
+        std::vector<float> mix (static_cast<size_t> (sr * seconds), 0);
+        probe::SongStems stems;
+        probe::renderSong (mix, opt, sr, 42, nullptr, &stems);
+        HarmonicChange fast;
+        fast.prepare (sr);
+        BeatTracker t;
+        arm (t);
+        bool fastEver = false;
+        double clockGood = 0;
+        float clockBpm = 0;
+        BeatTracker::Output out;
+        for (int pos = 0; pos < static_cast<int> (mix.size()); pos += block)
+        {
+            const int n = std::min (block, static_cast<int> (mix.size()) - pos);
+            HarmonicChange::Change ev[HarmonicChange::kMaxChanges];
+            const int got = fast.process (stems.music.data() + pos, n, ev, HarmonicChange::kMaxChanges);
+            for (int i = 0; i < got; ++i)
+                t.notifyHarmonicChange (ev[i].offset, ev[i].strength);
+            t.setHarmonicShare (fast.tonalShare());
+            out = t.process (stems.music.data() + pos, n);
+            fastEver |= t.harmonicTempo.phaseValid();
+            const bool reserveSelected = out.harmonicTempoSource
+                && t.harmonicReserve.phaseValid() && ! t.harmonicTempo.phaseValid();
+            if (reserveSelected && std::fabs (out.clock.tempoBpm / bpm - 1.0) < 0.04)
+            {
+                clockGood += static_cast<double> (n) / sr;
+                clockBpm = out.clock.tempoBpm;
+            }
+        }
+        const float clockBefore = t.follower.currentTempo();
+        t.setTempoFollow (false);
+        const bool fisso = ! t.harmonicReserve.phaseValid() && ! t.harmonicSourceActive
+                           && std::fabs (t.follower.currentTempo() - clockBefore) < 0.05f;
+        t.stop();
+        const bool stopped = ! t.harmonicReserve.phaseValid() && ! t.harmonicSourceActive
+                             && std::fabs (t.follower.currentTempo() - clockBefore) < 0.05f;
+
+        BeatTracker held;
+        arm (held);
+        std::vector<float> chord (static_cast<size_t> (sr * 24), 0);
+        for (size_t i = 0; i < chord.size(); ++i)
+        {
+            const double time = static_cast<double> (i) / sr;
+            chord[i] = 0.10f * static_cast<float> (
+                std::sin (2 * juce::MathConstants<double>::pi * 261.63 * time)
+                + 0.8 * std::sin (2 * juce::MathConstants<double>::pi * 329.63 * time)
+                + 0.7 * std::sin (2 * juce::MathConstants<double>::pi * 392.00 * time));
+        }
+        bool chordTempo = false;
+        for (int pos = 0; pos < static_cast<int> (chord.size()); pos += block)
+        {
+            const int n = std::min (block, static_cast<int> (chord.size()) - pos);
+            const auto heldOut = held.process (chord.data() + pos, n);
+            chordTempo |= held.harmonicReserve.phaseValid() || held.harmonicSourceActive
+                          || heldOut.harmonicTempoSource;
+        }
+        const bool ok = clockGood >= 3.0 && ! fastEver && ! chordTempo && fisso && stopped;
+        std::printf ("harmonic-pad-reserve clock=%.3f clockSec=%.2f fastSilent=%d chordTempo=%d reset=%d %s\n",
+                     clockBpm, clockGood, ! fastEver, chordTempo, fisso && stopped, ok ? "PASS" : "FAIL");
+        return ok;
+    }
+
     static bool harmonicEntry (double sr, bool speaker)
     {
         BeatTracker t;
@@ -11693,6 +11784,260 @@ void vpRunStateTimingTest (int& passed, int& failed)
         std::printf ("state-timing buffer=%d low-confidence=%.6fs %s\n", block, seconds, ok ? "PASS" : "FAIL");
         (ok ? passed : failed)++;
     }
+    bassEnvelopeOctave (passed, failed);
+}
+
+// Bass notes the way the drumless probe writes them: a strong low note and a
+// weaker higher one, held, with the decay the arrangement uses. The neural
+// quarter is supplied by the caller, because this does not run the network.
+static void addBassNote (std::vector<float>& buf, double sr, double t0,
+                         float freq, float amp, float decay, double dur)
+{
+    const int i0 = static_cast<int> (t0 * sr);
+    const int n = static_cast<int> (dur * sr);
+    for (int i = 0; i < n; ++i)
+    {
+        const int at = i0 + i;
+        if (at < 0 || at >= static_cast<int> (buf.size()))
+            continue;
+        const float t = static_cast<float> (i / sr);
+        const float env = 0.25f + 0.75f * std::exp (-decay * t);
+        buf[static_cast<size_t> (at)] += amp * std::sin (2.0f * 3.14159265f * freq * t) * env;
+    }
+}
+
+/** Suggestion after the whole buffer, not the last non-zero along the way.
+    Each call builds its own detector. */
+static int runBassLevel (const std::vector<float>& buf, double sr, float neuralBpm)
+{
+    vp::BassLevel level;
+    level.prepare (sr);
+    constexpr int block = 256;
+    int decided = 0;
+    for (int pos = 0; pos < static_cast<int> (buf.size()); pos += block)
+    {
+        const int n = std::min (block, static_cast<int> (buf.size()) - pos);
+        level.process (buf.data() + pos, n);
+        decided = level.suggest (neuralBpm);
+    }
+    return decided;
+}
+
+/** The octave the bass envelope would ask for. Not a claim that a song
+    entered on time: that is the real-audio bench. A kick, a dead pluck, one
+    loud hit and a bass already on the neural quarter must not be reported
+    as a correction. */
+static void bassEnvelopeOctave (int& passed, int& failed)
+{
+    gPass = &passed;
+    gFail = &failed;
+    constexpr double sr = 48000.0;
+    auto buf = [] (double seconds) {
+        return std::vector<float> (static_cast<size_t> (sr * seconds), 0.0f);
+    };
+
+    // Read at 144, bass every two true beats of 72: four neural quarters.
+    {
+        auto x = buf (9.0);
+        for (int i = 0; i < 6; ++i)
+        {
+            const bool strong = (i % 2) == 0;
+            addBassNote (x, sr, i * (240.0 / 144.0), strong ? 55.0f : 82.0f,
+                         strong ? 0.46f : 0.20f, 3.0f, 1.5);
+        }
+        const int s = runBassLevel (x, sr, 144.0f);
+        expect (s == -1, "five strong-weak bass attacks every four neural quarters halve");
+    }
+    // Same notes heard at the true quarter are every two quarters: no move.
+    {
+        auto x = buf (9.0);
+        for (int i = 0; i < 6; ++i)
+        {
+            const bool strong = (i % 2) == 0;
+            addBassNote (x, sr, i * 1.0, strong ? 55.0f : 82.0f,
+                         strong ? 0.46f : 0.20f, 3.0f, 0.9);
+        }
+        const int s = runBassLevel (x, sr, 120.0f);
+        expect (s == 0, "bass already on every other neural quarter is not an octave error");
+    }
+    // Read at 84. The note attacks and is still sounding when the next one
+    // arrives. Ending it before that beat drops the envelope in the gap.
+    // The buffer stops with the pattern: a tail of silence is a different case.
+    {
+        // Five notes, and the buffer ends while that window is still the
+        // last five. A later window can start on a weak note; the pair rule
+        // then asks both strongs, which is a different case.
+        auto x = buf (3.7);
+        const double gap = 120.0 / 168.0;
+        for (int i = 0; i < 5; ++i)
+        {
+            const bool strong = (i % 2) == 0;
+            addBassNote (x, sr, i * gap, strong ? 55.0f : 82.0f,
+                         strong ? 0.46f : 0.20f, 3.0f, gap * 1.05);
+        }
+        const int s = runBassLevel (x, sr, 84.0f);
+        expect (s == 1, "alternating bass still sounding at the next beat may double");
+    }
+    // A regular kick on the same four-quarter grid is not that bass.
+    {
+        auto x = buf (9.0);
+        for (int i = 0; i < 6; ++i)
+            addBassNote (x, sr, i * (240.0 / 144.0), 55.0f,
+                         (i % 2) == 0 ? 0.95f : 0.82f, 26.0f, 0.12);
+        const int s = runBassLevel (x, sr, 144.0f);
+        expect (s == 0, "a regular kick every four neural quarters is not a bass halve");
+    }
+    // One loud hit among otherwise equal notes is not an alternation.
+    {
+        auto x = buf (9.0);
+        for (int i = 0; i < 6; ++i)
+            addBassNote (x, sr, i * (240.0 / 144.0), 55.0f,
+                         i == 2 ? 0.90f : 0.40f, 3.0f, 1.5);
+        const int s = runBassLevel (x, sr, 144.0f);
+        expect (s == 0, "one loud bass hit among equal notes does not halve");
+    }
+    // Short alternating plucks every quarter have no sustain to be a subdivision.
+    {
+        auto x = buf (9.0);
+        const double gap = 60.0 / 84.0;
+        for (int i = 0; i < 8; ++i)
+            addBassNote (x, sr, i * gap, (i % 2) == 0 ? 55.0f : 82.0f,
+                         (i % 2) == 0 ? 0.46f : 0.20f, 18.0f, 0.08);
+        const int s = runBassLevel (x, sr, 84.0f);
+        expect (s == 0, "alternating attacks with an empty gap do not double");
+    }
+    // Attacks that already decided must not still vote after the phrase ends.
+    {
+        auto x = buf (12.0);
+        const double gap = 240.0 / 144.0;
+        for (int i = 0; i < 6; ++i)
+        {
+            const bool strong = (i % 2) == 0;
+            addBassNote (x, sr, i * gap, strong ? 55.0f : 82.0f,
+                         strong ? 0.46f : 0.20f, 3.0f, 1.2);
+        }
+        vp::BassLevel level;
+        level.prepare (sr);
+        constexpr int block = 256;
+        int whilePlaying = 0;
+        const int noteEnd = static_cast<int> ((5 * gap + 1.2) * sr);
+        for (int pos = 0; pos < noteEnd; pos += block)
+        {
+            const int n = std::min (block, noteEnd - pos);
+            level.process (x.data() + pos, n);
+            const int s = level.suggest (144.0f);
+            if (s != 0)
+                whilePlaying = s;
+        }
+        for (int pos = noteEnd; pos < static_cast<int> (x.size()); pos += block)
+        {
+            const int n = std::min (block, static_cast<int> (x.size()) - pos);
+            level.process (x.data() + pos, n);
+        }
+        expect (whilePlaying == -1 && level.suggest (144.0f) == 0 && level.storedOnsets() == 0,
+                "silence drops bass attacks that would otherwise still vote");
+    }
+    // One loud accent between two weak ones. The pair's average would look
+    // like alternation; both members have to be strong.
+    {
+        auto x = buf (9.0);
+        const double gap = 240.0 / 144.0;
+        for (int i = 0; i < 6; ++i)
+            addBassNote (x, sr, i * gap, 55.0f, i == 2 ? 0.80f : 0.22f, 3.0f, 1.4);
+        const int s = runBassLevel (x, sr, 144.0f);
+        expect (s == 0, "one strong accent between two weak ones is not an alternation");
+    }
+    // Five accents, then the next one does not arrive within one and a half
+    // gaps. The envelope stays up, so this is not the silence reset.
+    {
+        auto x = buf (14.0);
+        const double gap = 240.0 / 144.0;
+        for (int i = 0; i < 6; ++i)
+        {
+            const bool strong = (i % 2) == 0;
+            addBassNote (x, sr, i * gap, strong ? 55.0f : 82.0f,
+                         strong ? 0.46f : 0.20f, 3.0f, 1.4);
+        }
+        const int sustainAt = static_cast<int> ((5 * gap + 1.4) * sr);
+        for (int i = sustainAt; i < static_cast<int> (x.size()); ++i)
+            x[static_cast<size_t> (i)] += 0.04f * std::sin (2.0f * 3.14159265f * 55.0f * (i / sr));
+        vp::BassLevel level;
+        level.prepare (sr);
+        constexpr int block = 256;
+        int whilePlaying = 0;
+        const int liveEnd = static_cast<int> ((5 * gap + 0.4) * sr);
+        for (int pos = 0; pos < liveEnd; pos += block)
+        {
+            const int n = std::min (block, liveEnd - pos);
+            level.process (x.data() + pos, n);
+            if (level.suggest (144.0f) != 0)
+                whilePlaying = level.suggest (144.0f);
+        }
+        for (int pos = liveEnd; pos < static_cast<int> (x.size()); pos += block)
+        {
+            const int n = std::min (block, static_cast<int> (x.size()) - pos);
+            level.process (x.data() + pos, n);
+        }
+        expect (whilePlaying == -1 && level.suggest (144.0f) == 0 && level.storedOnsets() >= 5,
+                "five accents with no successor within one and a half gaps do not vote");
+    }
+    expect (vp::classifyBassAck (72.0f, 72.0f, 144.0f, 0.0f, 0.06f) == vp::BassAck::waiting,
+            "an unmeasured publication is not the worker's acknowledgement");
+    expect (vp::classifyBassAck (144.0f, 72.0f, 144.0f, 1.0f, 0.06f) == vp::BassAck::waiting,
+            "the pre-request tempo is not the new level");
+    expect (vp::classifyBassAck (71.5f, 72.0f, 144.0f, 1.0f, 0.06f) == vp::BassAck::confirmed,
+            "a measured tempo at the requested level confirms the octave");
+    expect (vp::classifyBassAck (76.0f, 81.6f, 163.0f, 1.0f, 0.06f) == vp::BassAck::moved,
+            "a measured third tempo means the bass request is not the level");
+    vp::BeatTrackerTimingProbe::testBassAckTimeout (passed, failed);
+}
+
+void vp::BeatTrackerTimingProbe::testBassAckTimeout (int& passed, int& failed)
+{
+    gPass = &passed;
+    gFail = &failed;
+    // Keep input live without a worker. Silence clears the hint at 1.5 s
+    // and would make a broken eight-second timeout look like a pass.
+    for (int block : { 64, 256, 1024 })
+    {
+        BeatTracker tr;
+        tr.sampleRate = 48000;
+        tr.follower.prepare (tr.sampleRate);
+        tr.harmonicTempo.prepare (tr.sampleRate);
+        tr.reset();
+        tr.setTempoOctaveAuto (true);
+        tr.requestBassLevel (-1, 144.0f, 72.0f);
+        const auto levelIs = [&] (int level)
+        {
+            return tr.autoOctave == level && tr.autoWant == level
+                && tr.neural.wantedOctave.load() == level;
+        };
+        const int budget = static_cast<int> (tr.sampleRate * kHalfLevelWaitSec);
+        for (int fed = 0; fed + block <= budget; fed += block)
+        {
+            tr.inputPeakEnv = 0.1f;
+            tr.process (nullptr, block);
+        }
+        expect (tr.bassLevelHold && ! tr.bassLevelAcked && levelIs (-1),
+                "without confirmation AUTO waits through the full budget");
+        tr.process (nullptr, block);
+        expect (! tr.bassLevelHold && ! tr.bassLevelAcked && levelIs (0),
+                "expiry cancels the worker request and restores the previous octave");
+
+        tr.requestBassLevel (1, 72.0f, 144.0f);
+        tr.bassLevelAcked = true;
+        tr.clearBassHint();
+        expect (levelIs (1), "clearing attacks preserves a confirmed octave");
+        tr.requestBassLevel (0, 144.0f, 72.0f);
+        tr.stop();
+        expect (levelIs (1), "stop cancels a pending move from a nonzero octave");
+        tr.requestBassLevel (0, 144.0f, 72.0f);
+        tr.setTempoOctaveAuto (false);
+        tr.setTempoOctave (-1);
+        expect (tr.userOctave == -1 && ! tr.octaveAuto && ! tr.bassLevelHold
+                && tr.neural.wantedOctave.load() == -1 && tr.neural.wantedManual.load(),
+                "a manual level supersedes the pending request");
+    }
 }
 
 void vpRunWideTempoStepTest (int& passed, int& failed)
@@ -11912,10 +12257,12 @@ void vpRunHarmonicEntryTest (int& passed, int& failed)
     for (double sr : {44100.0,48000.0})
     for (bool speaker : {false,true})
         (vp::BeatTrackerTimingProbe::harmonicEntry(sr,speaker) ? passed : failed)++;
+    (vp::BeatTrackerTimingProbe::harmonicPadReserve() ? passed : failed)++;
 }
 
 void vpRunHarmonicAudioTest (int& passed, int& failed)
 {
+    (vp::BeatTrackerTimingProbe::harmonicPadReserve() ? passed : failed)++;
     for (bool sustained : {false,true})
         (vp::BeatTrackerTimingProbe::harmonicAudio(sustained) ? passed : failed)++;
     for (bool drums : {true,false})
